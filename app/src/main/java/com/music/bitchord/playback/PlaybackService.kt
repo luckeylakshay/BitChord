@@ -1336,6 +1336,9 @@ class PlaybackService : MediaLibraryService() {
             // on advancing through a song that has stopped — and finishes it.
             if (isPlaying) {
                 pushDiscordPresence(exoPlayer)
+                if (floatingLyrics.auto && android.provider.Settings.canDrawOverlays(this@PlaybackService)) {
+                    FloatingLyrics.enabled.value = true
+                }
                 startLyricsTicker()
             } else {
                 clearDiscordPresence()
@@ -1753,15 +1756,23 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        floatingLyrics = FloatingLyricsWindow(this)
+        floatingLyrics = FloatingLyricsWindow(this, ::refreshFloating) { command ->
+            mediaSession?.player?.let { p ->
+                when (command) {
+                    "play" -> if (p.isPlaying) p.pause() else p.play()
+                    "prev" -> p.seekToPrevious()
+                    "next" -> p.seekToNextMediaItem()
+                    else -> Unit
+                }
+            }
+        }
         scope.launch {
             AppSettings.lyricsOffsetMs.collect { updateLyricSubtitle() }
         }
         scope.launch {
             FloatingLyrics.enabled.collect { enabled ->
                 if (!enabled) floatingLyrics.hide()
-                if (!AppSettings.syncedLyrics.value) loadLyricsForCurrentTrack()
-                updateLyricSubtitle()
+                refreshFloating()
             }
         }
 
@@ -9851,6 +9862,13 @@ class PlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
+    private fun refreshFloating() {
+        if (serviceLyricsFor == null && serviceLyricsJob?.isActive != true &&
+            player?.currentMediaItem != null && (FloatingLyrics.enabled.value || floatingLyrics.needsLock)) {
+            loadLyricsForCurrentTrack()
+        } else updateLyricSubtitle()
+    }
+
     private fun loadLyricsForCurrentTrack() {
         serviceLyricsJob?.cancel()
         serviceLyricsFor = null
@@ -9860,7 +9878,7 @@ class PlaybackService : MediaLibraryService() {
             return
         }
 
-        if (!AppSettings.syncedLyrics.value && !FloatingLyrics.enabled.value) {
+        if (!AppSettings.syncedLyrics.value && !FloatingLyrics.enabled.value && !floatingLyrics.needsLock) {
             stopLyricsTicker()
             return
         }
@@ -9900,7 +9918,7 @@ class PlaybackService : MediaLibraryService() {
                 updateLyricSubtitle()
             }
         }
-        if (player?.isPlaying == true) startLyricsTicker()
+        updateLyricSubtitle()
     }
 
     private fun startLyricsTicker() {
@@ -9908,7 +9926,6 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun stopLyricsTicker() {
-        floatingLyrics.hide()
         lyricsTickerJob?.cancel()
         lyricsTickerJob = null
         updateLyricSubtitle()
@@ -9926,11 +9943,17 @@ class PlaybackService : MediaLibraryService() {
         val index = if (lines == null) -1 else lineIndex(lines, adjusted)
         val floating = FloatingLyrics.enabled.value
         if (floating) {
-            floatingLyrics.render(exoPlayer.isPlaying, lines, adjusted, serviceLyricsFor == null, index)
+            floatingLyrics.render(exoPlayer.isPlaying, lines, adjusted, serviceLyricsFor == null, index,
+                currentSong.title, currentSong.artist)
         }
-        val boundary = lines?.getOrNull(index + 1)?.timeMs
+        val showMedia = if (floatingLyrics.locked) floatingLyrics.allowLock(exoPlayer.isPlaying)
+            else AppSettings.syncedLyrics.value
+        val nextLine = lines?.getOrNull(index + 1)?.timeMs
+        val word = if (floatingLyrics.visible && floatingLyrics.wordTiming)
+            lines?.getOrNull(index)?.words?.firstOrNull { it.startMs > adjusted }?.startMs else null
+        val boundary = if (word != null && (nextLine == null || word < nextLine)) word else nextLine
         if (boundary != null && exoPlayer.isPlaying &&
-            (floatingLyrics.visible || (AppSettings.syncedLyrics.value && !inCar))) {
+            (floatingLyrics.visible || (showMedia && !inCar))) {
             val waitMs = boundaryDelay(boundary, adjusted, exoPlayer.playbackParameters.speed)
             lyricsTickerJob = scope.launch {
                 delay(waitMs)
@@ -9944,7 +9967,7 @@ class PlaybackService : MediaLibraryService() {
         // on a car screen is the distraction its guidelines ask apps to avoid anyway.
         // The lock screen and notification read the same session, so they show the artist
         // too while a car is connected, and the lyric line again once it's gone.
-        val subtitleText = if (!inCar && lines != null && lines.isNotEmpty() && AppSettings.syncedLyrics.value) {
+        val subtitleText = if (!inCar && lines != null && (lines.lastOrNull()?.timeMs ?: 0L) > 0L && showMedia) {
             val currentLine = lines.getOrNull(index)
             if (currentLine != null && !currentLine.isGap && currentLine.text.isNotBlank()) {
                 "♪ ${currentLine.text}"

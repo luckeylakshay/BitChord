@@ -19,7 +19,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -29,6 +34,7 @@ import com.music.bitchord.data.lyrics.LyricLine
 import kotlinx.coroutines.flow.MutableStateFlow
 
 internal object FloatingLyrics {
+    var snoozed = false
     val enabled = MutableStateFlow(false)
 }
 
@@ -41,7 +47,10 @@ internal fun FloatingLyricsButton() {
         FloatingLyrics.enabled.value = Settings.canDrawOverlays(context)
         if (!FloatingLyrics.enabled.value) message("Allow display over other apps to use floating lyrics")
     }
-    IconButton(onClick = {
+    Box(Modifier.size(44.dp).combinedClickable(
+        onLongClickLabel = "Floating lyrics settings",
+        onLongClick = { context.startActivity(Intent(context, FloatingSettings::class.java)) },
+        onClick = {
         when {
             enabled -> FloatingLyrics.enabled.value = false
             Settings.canDrawOverlays(context) -> FloatingLyrics.enabled.value = true
@@ -54,14 +63,14 @@ internal fun FloatingLyricsButton() {
                 }
             }
         }
-    }) {
+    }), contentAlignment = Alignment.Center) {
         Icon(Icons.Rounded.PictureInPictureAlt,
             if (enabled) "Hide floating lyrics" else "Show floating lyrics",
             tint = if (enabled) Color(0xFFFF7291) else Color.White)
     }
 }
 
-internal class FloatingLyricsWindow(private val context: Context) {
+internal class FloatingLyricsWindow(private val context: Context, private val refresh: () -> Unit, private val transport: (String) -> Unit) {
     private val windowContext by lazy {
         if (Build.VERSION.SDK_INT >= 30) {
             val display = (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
@@ -75,29 +84,90 @@ internal class FloatingLyricsWindow(private val context: Context) {
     private val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private var disposed = false
     private var attached = false
-    private val prefs = context.getSharedPreferences("floating_lyrics", Context.MODE_PRIVATE)
-    val visible get() = attached
-    private var xFraction = prefs.getFloat("x", .5f)
-    private var yFraction = prefs.getFloat("y", .22f)
-    private var widthDp = prefs.getFloat("width", 330f)
+    private val prefs = context.lyricPrefs()
+    private var saved = migrated(prefs.all)
+    private var look = Look(saved)
     private var queued = false
-    private var panelWidth = 0
-    private var panelHeight = 0
-    private val panel: FloatingPanel by lazy {
-        FloatingPanel(windowContext, ::move, ::scale) { requestLayout() }
+    private var dirty = true
+    private var title = ""
+    private var artist = ""
+    private var playing = false
+    private var cameraX: Int? = null
+    private var fullscreen = false
+    private var availableWidth = 1
+    private var availableHeight = 1
+    private var w = 1
+    private var h = 1
+    private var line = ""
+    private var dragX = 0f
+    private var dragY = 0f
+    private var zoom = 1f
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val reload = Runnable {
+        if (!disposed) {
+            saved = migrated(prefs.all)
+            dirty = true
+            refresh()
+        }
     }
-    private val root by lazy {
-        object : android.widget.ScrollView(windowContext) {
-            override fun onMeasure(w: Int, h: Int) {
-                val limit = (panel.dp(resources.configuration.screenHeightDp) - panel.dp(76)).coerceAtLeast(1)
-                super.onMeasure(w, MeasureSpec.makeMeasureSpec(minOf(MeasureSpec.getSize(h), limit), MeasureSpec.AT_MOST))
+    private val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        main.removeCallbacks(reload)
+        main.post(reload)
+    }
+    private val ops = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+    private val permission = android.app.AppOpsManager.OnOpChangedListener { _, pkg ->
+        if (pkg == context.packageName) main.post {
+            if (!disposed && !Settings.canDrawOverlays(context)) {
+                FloatingLyrics.enabled.value = false
+                hide()
             }
-            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean =
-                ev.pointerCount == 1 && ev.y > panel.dp(44) && super.onInterceptTouchEvent(ev)
+        }
+    }
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        runCatching { ops.startWatchingMode(android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, context.packageName, permission) }
+    }
+    val visible get() = attached && root.visibility == android.view.View.VISIBLE
+    val interactive get() = power.isInteractive
+    val locked get() = lock.isKeyguardLocked || !interactive
+    val auto get() = saved["auto"] == 1
+    val needsLock get() = saved["lockLyrics"] == 1 && saved["privacy"] != 1
+    fun allowLock(playing: Boolean) = Look(saved).lockAllowed(playing)
+    val wordTiming get() = look.style == KARAOKE || look["profile"] == 2
+
+    private val panel: FloatingPanel by lazy {
+        FloatingPanel(windowContext, ::move, ::command, ::scale) { requestLayout() }
+    }
+
+    private val root: android.widget.ScrollView by lazy {
+        object : android.widget.ScrollView(windowContext) {
+            override fun onMeasure(wSpec: Int, hSpec: Int) {
+                val limit = panel.dp(place(look, w, h, 0, cameraX).maxHeight)
+                val size = MeasureSpec.getSize(hSpec)
+                super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(if (size > 0) minOf(size, limit) else limit, MeasureSpec.AT_MOST))
+            }
+            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) super.onInterceptTouchEvent(ev)
+                return ev.pointerCount == 1 && ev.y > panel.dp(36) &&
+                    (canScrollVertically(-1) || canScrollVertically(1)) && super.onInterceptTouchEvent(ev)
+            }
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+                super.onConfigurationChanged(newConfig)
+                scheduleRefresh()
+            }
         }.apply {
             addView(panel)
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> requestPlacement() }
+            setOnApplyWindowInsetsListener { view, insets ->
+                val full = Build.VERSION.SDK_INT >= 30 && !insets.isVisible(android.view.WindowInsets.Type.statusBars())
+                if (fullscreen != full) { fullscreen = full; scheduleRefresh() }
+                view.onApplyWindowInsets(insets)
+            }
         }
+    }
+    private fun scheduleRefresh() {
+        main.removeCallbacks(reload)
+        main.post(reload)
     }
     private fun requestPlacement() = requestLayout()
     private val params = WindowManager.LayoutParams(
@@ -105,20 +175,72 @@ internal class FloatingLyricsWindow(private val context: Context) {
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
         PixelFormat.TRANSLUCENT
-    ).apply { gravity = Gravity.TOP or Gravity.LEFT }
+    ).apply {
+        gravity = Gravity.TOP or Gravity.LEFT
+        if (Build.VERSION.SDK_INT >= 30) {
+            setFitInsetsTypes(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            setFitInsetsIgnoringVisibility(true)
+        } else if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode =
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
+    }
+
+    private fun measureArea() {
+        val density = windowContext.resources.displayMetrics.density
+        if (Build.VERSION.SDK_INT >= 30) {
+            val metrics = wm.currentWindowMetrics
+            val insets = metrics.windowInsets
+            val safe = insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            w = ((metrics.bounds.width() - safe.left - safe.right) / density).toInt()
+            h = ((metrics.bounds.height() - safe.top - safe.bottom) / density).toInt()
+            cameraX = insets.displayCutout?.boundingRects?.firstOrNull { it.top <= 0 }
+                ?.let { ((it.centerX() - safe.left) / density).toInt() }
+        } else {
+            w = windowContext.resources.configuration.screenWidthDp
+            h = windowContext.resources.configuration.screenHeightDp
+        }
+        w = w.coerceAtLeast(1)
+        h = h.coerceAtLeast(1)
+    }
 
     private fun move(dx: Float, dy: Float, save: Boolean) {
         if (!attached) return
-        xFraction = dragFraction(xFraction, dx, panelWidth)
-        yFraction = dragFraction(yFraction, dy, panelHeight)
+        val p = look.prefix
+        if (dragX == 0f && dragY == 0f && !save) {
+            dragX = (params.x - panel.dp(look.dim("edge"))).toFloat()
+            dragY = (params.y - panel.dp(look.dim("edge"))).toFloat()
+        }
+        dragX = (dragX + dx).coerceIn(0f, availableWidth.toFloat())
+        dragY = (dragY + dy).coerceIn(0f, availableHeight.toFloat())
+        val snap = panel.dp(look["snap"])
+        fun percent(v: Float, bound: Int): Int = when {
+            save && v < snap -> 0
+            save && bound - v < snap -> 100
+            else -> (100 * v / bound).roundToInt()
+        }
+        val x = percent(dragX, availableWidth)
+        val y = percent(dragY, availableHeight)
+        val values = mapOf(p+"left" to x, p+"top" to y, p+"placement" to 3)
+        look = look.copy(values = look.values + values)
+        if (save) {
+            if (look.on("haptic") && snap > 0 && (x == 0 || x == 100 || y == 0 || y == 100))
+                root.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            prefs.store(values)
+            dragX = 0f
+            dragY = 0f
+        }
         requestLayout()
-        if (save) prefs.edit().putFloat("x", xFraction).putFloat("y", yFraction).apply()
     }
 
     private fun scale(factor: Float, save: Boolean) {
-        widthDp = (widthDp * factor).coerceIn(190f, windowContext.resources.configuration.screenWidthDp.coerceAtLeast(190).toFloat())
+        val key = look.widthKey
+        val opt = schema.getValue(key)
+        zoom *= factor
+        val width = (minOf(saved.getValue(key), w) * zoom).roundToInt().coerceIn(opt.min, minOf(w, opt.max).coerceAtLeast(opt.min))
+        val values = mutableMapOf(key to width)
+        if (look.on("scaleText")) values["size"] = (saved.getValue("size") * zoom).roundToInt().coerceIn(12, 40)
+        look = look.copy(values = look.values + values)
+        if (save) { prefs.store(values); zoom = 1f }
         requestLayout()
-        if (save) prefs.edit().putFloat("width", widthDp).apply()
     }
 
     private val placement = Runnable {
@@ -134,14 +256,13 @@ internal class FloatingLyricsWindow(private val context: Context) {
     }
 
     private fun layout() {
-        val config = windowContext.resources.configuration
-        val width = panel.dp(config.screenWidthDp)
-        val height = panel.dp(config.screenHeightDp)
-        val target = minOf(panel.dp(widthDp.roundToInt()), (width - panel.dp(16)).coerceAtLeast(1))
-        panelWidth = (width - target).coerceAtLeast(1)
-        panelHeight = (height - root.height - panel.dp(24)).coerceAtLeast(1)
-        val x = (xFraction * panelWidth).roundToInt()
-        val y = (yFraction * panelHeight).roundToInt()
+        val density = windowContext.resources.displayMetrics.density
+        val area = place(look, w, h, (root.height / density).roundToInt(), cameraX)
+        val target = panel.dp(area.width)
+        availableWidth = (panel.dp(w - look.dim("edge") * 2) - target).coerceAtLeast(1)
+        availableHeight = (panel.dp(h - look.dim("edge") * 2) - root.height).coerceAtLeast(1)
+        val x = panel.dp(area.x)
+        val y = panel.dp(area.y)
         if (params.width == target && params.x == x && params.y == y) return
         params.width = target
         params.x = x
@@ -156,17 +277,52 @@ internal class FloatingLyricsWindow(private val context: Context) {
         }
     }
 
-    fun render(playing: Boolean, lines: List<LyricLine>?, position: Long, loading: Boolean, index: Int) {
-        if (disposed) return
-        when (overlayAction(playing, power.isInteractive, lock.isKeyguardLocked, Settings.canDrawOverlays(context))) {
-            OverlayAction.DISABLE -> {
-                FloatingLyrics.enabled.value = false
-                return hide()
+    private fun command(cmd: String) {
+        when (cmd) {
+            "close" -> FloatingLyrics.enabled.value = false
+            "settings" -> context.startActivity(Intent(context, FloatingSettings::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "cycle", "toggle", "collapse" -> {
+                if (look.style == ISLAND) prefs.store(mapOf("state" to when {
+                    cmd == "cycle" -> (look.state + 1) % 3
+                    cmd == "collapse" || look.expanded -> 0
+                    else -> 2
+                })) else prefs.store(mapOf("style" to if (look.small) GLASS else PILL))
             }
-            OverlayAction.HIDE -> return hide()
-            OverlayAction.SHOW -> Unit
+            else -> transport(cmd)
         }
-        panel.showFrame(floatingFrame(lines, position, loading, index))
+    }
+
+    fun render(active: Boolean, lines: List<LyricLine>?, position: Long, loading: Boolean, index: Int,
+               song: String, performer: String) {
+        if (disposed) return
+        if (locked || (!active && saved["paused"] != 1) || FloatingLyrics.snoozed) return hide()
+        if (!attached && !Settings.canDrawOverlays(context)) {
+            FloatingLyrics.enabled.value = false
+            return hide()
+        }
+        if (!attached || dirty) measureArea()
+        val gap = lines?.getOrNull(index)?.isGap == true
+        if (dirty || !attached || title != song || artist != performer || playing != active ||
+            (saved["instrument"] == 1 && gap != wasGap)) {
+            dirty = false
+            title = song
+            artist = performer
+            playing = active
+            wasGap = gap
+            val land = windowContext.resources.configuration.orientation == 2
+            val behavior = if (land && saved["land"] != 0) saved["land"] else if (fullscreen) saved["full"] else 0
+            look = Look(saved, land)
+            root.visibility = if (behavior == 3) android.view.View.INVISIBLE else android.view.View.VISIBLE
+            if (behavior == 1 || (gap && look.on("instrument"))) look = look.copy(values = saved + ("style" to PILL))
+            else if (behavior == 2) look = look.copy(values = saved + ("style" to SUBTITLE))
+            panel.configure(look, title, artist, playing)
+        }
+        val frame = floatingFrame(lines, position, loading, index, wordTiming)
+        if (line != frame.current) {
+            line = frame.current
+            root.scrollTo(0, 0)
+        }
+        panel.showFrame(frame)
         if (!attached) {
             try {
                 layout()
@@ -177,6 +333,7 @@ internal class FloatingLyricsWindow(private val context: Context) {
             }
         }
     }
+    private var wasGap = false
 
     fun hide() {
         if (attached) {
@@ -190,6 +347,9 @@ internal class FloatingLyricsWindow(private val context: Context) {
 
     fun dispose() {
         disposed = true
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        runCatching { ops.stopWatchingMode(permission) }
+        main.removeCallbacksAndMessages(null)
         hide()
         FloatingLyrics.enabled.value = false
     }
