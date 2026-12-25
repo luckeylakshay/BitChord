@@ -76,15 +76,30 @@ internal class FloatingLyricsWindow(private val context: Context) {
     private var disposed = false
     private var attached = false
     private val prefs = context.getSharedPreferences("floating_lyrics", Context.MODE_PRIVATE)
+    val visible get() = attached
     private var xFraction = prefs.getFloat("x", .5f)
     private var yFraction = prefs.getFloat("y", .22f)
+    private var widthDp = prefs.getFloat("width", 330f)
+    private var queued = false
+    private var panelWidth = 0
+    private var panelHeight = 0
     private val panel: FloatingPanel by lazy {
-        FloatingPanel(windowContext, ::move) { if (attached) layout() }.apply {
-            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                if (attached) this@FloatingLyricsWindow.layout()
+        FloatingPanel(windowContext, ::move, ::scale) { requestLayout() }
+    }
+    private val root by lazy {
+        object : android.widget.ScrollView(windowContext) {
+            override fun onMeasure(w: Int, h: Int) {
+                val limit = (panel.dp(resources.configuration.screenHeightDp) - panel.dp(76)).coerceAtLeast(1)
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(minOf(MeasureSpec.getSize(h), limit), MeasureSpec.AT_MOST))
             }
+            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean =
+                ev.pointerCount == 1 && ev.y > panel.dp(44) && super.onInterceptTouchEvent(ev)
+        }.apply {
+            addView(panel)
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> requestPlacement() }
         }
     }
+    private fun requestPlacement() = requestLayout()
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -94,28 +109,46 @@ internal class FloatingLyricsWindow(private val context: Context) {
 
     private fun move(dx: Float, dy: Float, save: Boolean) {
         if (!attached) return
-        layout(dx, dy)
+        xFraction = dragFraction(xFraction, dx, panelWidth)
+        yFraction = dragFraction(yFraction, dy, panelHeight)
+        requestLayout()
         if (save) prefs.edit().putFloat("x", xFraction).putFloat("y", yFraction).apply()
     }
 
-    private fun layout(dx: Float = 0f, dy: Float = 0f) {
+    private fun scale(factor: Float, save: Boolean) {
+        widthDp = (widthDp * factor).coerceIn(190f, windowContext.resources.configuration.screenWidthDp.coerceAtLeast(190).toFloat())
+        requestLayout()
+        if (save) prefs.edit().putFloat("width", widthDp).apply()
+    }
+
+    private val placement = Runnable {
+        queued = false
+        if (attached) layout()
+    }
+
+    private fun requestLayout() {
+        if (attached && !queued) {
+            queued = true
+            root.postOnAnimation(placement)
+        }
+    }
+
+    private fun layout() {
         val config = windowContext.resources.configuration
         val width = panel.dp(config.screenWidthDp)
         val height = panel.dp(config.screenHeightDp)
-        val target = minOf(panel.dp(350), (width - panel.dp(16)).coerceAtLeast(1))
-        val maxX = (width - target).coerceAtLeast(1)
-        val maxY = (height - panel.height - panel.dp(24)).coerceAtLeast(1)
-        xFraction = dragFraction(xFraction, dx, maxX)
-        yFraction = dragFraction(yFraction, dy, maxY)
-        val x = (xFraction * maxX).roundToInt()
-        val y = (yFraction * maxY).roundToInt()
+        val target = minOf(panel.dp(widthDp.roundToInt()), (width - panel.dp(16)).coerceAtLeast(1))
+        panelWidth = (width - target).coerceAtLeast(1)
+        panelHeight = (height - root.height - panel.dp(24)).coerceAtLeast(1)
+        val x = (xFraction * panelWidth).roundToInt()
+        val y = (yFraction * panelHeight).roundToInt()
         if (params.width == target && params.x == x && params.y == y) return
         params.width = target
         params.x = x
         params.y = y
         if (attached) {
             try {
-                wm.updateViewLayout(panel, params)
+                wm.updateViewLayout(root, params)
             } catch (_: RuntimeException) {
                 FloatingLyrics.enabled.value = false
                 hide()
@@ -123,7 +156,7 @@ internal class FloatingLyricsWindow(private val context: Context) {
         }
     }
 
-    fun render(playing: Boolean, lines: List<LyricLine>?, position: Long, loading: Boolean) {
+    fun render(playing: Boolean, lines: List<LyricLine>?, position: Long, loading: Boolean, index: Int) {
         if (disposed) return
         when (overlayAction(playing, power.isInteractive, lock.isKeyguardLocked, Settings.canDrawOverlays(context))) {
             OverlayAction.DISABLE -> {
@@ -133,13 +166,11 @@ internal class FloatingLyricsWindow(private val context: Context) {
             OverlayAction.HIDE -> return hide()
             OverlayAction.SHOW -> Unit
         }
-        val frame = floatingFrame(lines, position, loading)
-        panel.showFrame(frame)
-        layout()
-        if (!FloatingLyrics.enabled.value) return
+        panel.showFrame(floatingFrame(lines, position, loading, index))
         if (!attached) {
             try {
-                wm.addView(panel, params)
+                layout()
+                wm.addView(root, params)
                 attached = true
             } catch (_: RuntimeException) {
                 FloatingLyrics.enabled.value = false
@@ -150,8 +181,10 @@ internal class FloatingLyricsWindow(private val context: Context) {
     fun hide() {
         if (attached) {
             attached = false
+            root.removeCallbacks(placement)
+            queued = false
             panel.reset()
-            runCatching { wm.removeViewImmediate(panel) }
+            runCatching { wm.removeViewImmediate(root) }
         }
     }
 

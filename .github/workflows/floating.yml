@@ -35,7 +35,7 @@ jobs:
       - name: Build and test phone
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDevDebug :app:testDevDebugUnitTest --max-workers=3 \
+          ./gradlew :app:assembleDevRelease :app:testDevReleaseUnitTest --max-workers=3 \
             -Pandroid.injected.signing.store.file="$RUNNER_TEMP/floating.p12" \
             -Pandroid.injected.signing.store.type=PKCS12 \
             -Pandroid.injected.signing.store.password=android \
@@ -45,19 +45,22 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib, xml.etree.ElementTree as ET
-          suites = [ET.parse(p).getroot() for p in pathlib.Path("app/build/test-results/testDevDebugUnitTest").glob("TEST-*.xml")]
+          suites = [ET.parse(p).getroot() for p in pathlib.Path("app/build/test-results/testDevReleaseUnitTest").glob("TEST-*.xml")]
           assert any(s.get("name", "").endswith("FloatingFrameTest") for s in suites)
           for key in ["tests", "failures", "errors", "skipped"]:
               print(key, sum(int(s.get(key, 0)) for s in suites))
           PY
       - name: Verify universal APK
         run: |
-          cp app/build/outputs/apk/dev/debug/*universal*.apk BitChord-Floating.apk
+          cp app/build/outputs/apk/dev/release/*universal*.apk BitChord-Floating.apk
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$tools/apksigner" verify --print-certs BitChord-Floating.apk | tee certificate.txt
           expected=$(sha256sum "$RUNNER_TEMP/public.der" | cut -d' ' -f1)
+          test "$expected" = "2c9217a7fe24c1b65225da19c31e2f9abe30ac16560b7cfbe8b67caa07395085"
           grep -F "certificate SHA-256 digest: $expected" certificate.txt
-          "$tools/aapt" dump badging BitChord-Floating.apk | grep "^package: name='com.dev.bitchord'"
+          "$tools/aapt" dump badging BitChord-Floating.apk | grep "^package: name='com.dev.bitchord' versionCode='49'"
+          "$tools/aapt" dump badging BitChord-Floating.apk > badging.txt
+          if grep -q '^application-debuggable' badging.txt; then exit 1; fi
           sha256sum BitChord-Floating.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:

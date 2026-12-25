@@ -18,6 +18,7 @@ import kotlin.math.roundToInt
 internal class FloatingPanel(
     context: Context,
     private val move: (Float, Float, Boolean) -> Unit,
+    private val scaleWindow: (Float, Boolean) -> Unit,
     private val resize: () -> Unit,
 ) : LinearLayout(context) {
     private val prefs = context.getSharedPreferences("floating_lyrics", Context.MODE_PRIVATE)
@@ -40,7 +41,7 @@ internal class FloatingPanel(
     private fun lyric(active: Boolean) = TextView(context).apply {
         setTextColor(if (active) Color.WHITE else 0x99FFFFFF.toInt())
         typeface = Typeface.create("sans-serif", if (active) Typeface.BOLD else Typeface.NORMAL)
-        ellipsize = TextUtils.TruncateAt.END
+        if (!active) ellipsize = TextUtils.TruncateAt.END
         includeFontPadding = false
         gravity = Gravity.CENTER_VERTICAL
     }
@@ -114,7 +115,7 @@ internal class FloatingPanel(
         mode.text = if (compact) "↕" else "−"
         mode.contentDescription = if (compact) "Expand lyrics" else "Compact lyrics"
         current.textSize = size.toFloat()
-        current.maxLines = if (compact) 1 else 2
+        current.maxLines = Int.MAX_VALUE
         current.setPadding(0, dp(3), 0, dp(5))
         for (line in listOf(previous, next)) {
             line.visibility = if (compact) GONE else VISIBLE
@@ -143,6 +144,28 @@ internal class FloatingPanel(
         current.alpha = 1f
         current.translationY = 0f
         last = null
+    }
+
+    private val scale = android.view.ScaleGestureDetector(context,
+        object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                scaleWindow(detector.scaleFactor, false)
+                return true
+            }
+            override fun onScaleEnd(detector: android.view.ScaleGestureDetector) = scaleWindow(1f, true)
+        }).apply { isQuickScaleEnabled = false }
+    private var multi = false
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) multi = false
+        if (event.pointerCount > 1 && !multi) {
+            multi = true
+            val cancel = MotionEvent.obtain(event)
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+        }
+        scale.onTouchEvent(event)
+        return multi || super.dispatchTouchEvent(event)
     }
 
     private var xTouch = 0f

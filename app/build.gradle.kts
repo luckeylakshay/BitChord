@@ -145,6 +145,8 @@ android {
         create("dev") {
             dimension = "env"
             applicationId = "com.dev.bitchord"
+            versionCode = 49
+            versionName = "1.12-floating.2"
             resValue("string", "app_name", "BitChord Dev")
         }
         create("prod") {

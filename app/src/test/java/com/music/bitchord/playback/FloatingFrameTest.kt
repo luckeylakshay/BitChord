@@ -5,6 +5,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FloatingFrameTest {
+    @Test fun deadlinesAndAdjustments() {
+        assertEquals(250L, boundaryDelay(1000, 500, 2f))
+        assertEquals(1000L, boundaryDelay(1000, 500, .5f))
+        assertEquals(-1, lineIndex(lines, 100 - 25L))
+        assertEquals(1, lineIndex(lines, 100 + 100L))
+        assertEquals(1, lineIndex(listOf(LyricLine(1, "A"), LyricLine(1, "B")), 1))
+    }
+
+    @Test fun keepsFullMixedScriptText() {
+        val text = "文 हिन्दी مرحبا 🎧 ".repeat(80)
+        assertEquals(text, floatingFrame(listOf(LyricLine(1, text)), 2, false).current)
+    }
+
     @Test fun dragStaysOnScreen() {
         assertEquals(0.75f, dragFraction(.5f, 25f, 100), .001f)
         assertEquals(0f, dragFraction(.5f, -100f, 10), .001f)
