@@ -1487,7 +1487,6 @@ class PlaybackService : MediaLibraryService() {
             autoplaySeed = null
             loadAutoplayForCurrentTrack()
             loadLyricsForCurrentTrack()
-            if (exoPlayer.isPlaying) startLyricsTicker()
             refreshCustomLayouts()
         }
 
@@ -2867,10 +2866,14 @@ class PlaybackService : MediaLibraryService() {
             } == true
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    floatingLyrics.screenOff = true
                     floatingLyrics.hide()
                     com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOff(context, playing)
                 }
-                Intent.ACTION_SCREEN_ON -> com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOn(context, playing)
+                Intent.ACTION_SCREEN_ON -> {
+                    floatingLyrics.screenOff = false
+                    com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOn(context, playing)
+                }
                 Intent.ACTION_USER_PRESENT -> com.music.bitchord.ui.lockscreen.LockScreenController.onUserPresent()
             }
             updateLyricSubtitle()
@@ -5158,7 +5161,6 @@ class PlaybackService : MediaLibraryService() {
         // onMediaItemTransition, and [adoptPlayer] calls this handler by hand.
         publishWidgetState()
         loadLyricsForCurrentTrack()
-        if (exoPlayer.isPlaying) startLyricsTicker()
     }
 
     /** The background hunt for a better copy of whatever is playing. */
@@ -9914,9 +9916,10 @@ class PlaybackService : MediaLibraryService() {
                 }
                 lines = found?.lines?.takeIf(EmbeddedLyrics::isSynced) ?: embedded ?: found?.lines
             }
+            val sorted = lines?.sortedBy { it.timeMs }
             withContext(Dispatchers.Main) {
-                if (player?.currentMediaItem?.toSong()?.videoId != currentSong.videoId) return@withContext
-                serviceLyrics = lines?.sortedBy { it.timeMs }
+                if (player?.currentMediaItem?.mediaId != currentSong.videoId) return@withContext
+                serviceLyrics = sorted
                 serviceLyricsFor = currentSong.videoId
                 // Paused too: a track chosen while paused shows its own first line now, not on Play.
                 updateLyricSubtitle()
@@ -9953,7 +9956,7 @@ class PlaybackService : MediaLibraryService() {
         val floating = FloatingLyrics.enabled.value
         if (floating) {
             floatingLyrics.render(exoPlayer.isPlaying, lines, adjusted, serviceLyricsFor == null, index,
-                currentSong.title, currentSong.artist, currentSong.thumbnailUrl)
+                currentSong.title, currentSong.artist, currentSong.thumbnailUrl, currentSong.videoId)
         }
         val showMedia = if (floatingLyrics.locked) floatingLyrics.allowLock(exoPlayer.isPlaying)
             else AppSettings.syncedLyrics.value
@@ -9961,7 +9964,7 @@ class PlaybackService : MediaLibraryService() {
         val word = if (floatingLyrics.visible && floatingLyrics.wordTiming)
             lines?.getOrNull(index)?.words?.firstOrNull { it.startMs > adjusted }?.startMs else null
         val boundary = if (word != null && (nextLine == null || word < nextLine)) word else nextLine
-        if (boundary != null && exoPlayer.isPlaying &&
+        if (boundary != null && exoPlayer.isPlaying && floatingLyrics.interactive &&
             (floatingLyrics.visible || (showMedia && !inCar))) {
             val waitMs = boundaryDelay(boundary, adjusted, exoPlayer.playbackParameters.speed)
             lyricsTickerJob = scope.launch {

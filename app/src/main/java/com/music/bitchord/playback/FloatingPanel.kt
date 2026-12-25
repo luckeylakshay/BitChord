@@ -27,6 +27,7 @@ internal class FloatingPanel(
     private val current = lyric()
     private val next = lyric()
     private val caption = lyric()
+    private val secondary = lyric()
     private val coverView = android.widget.ImageView(context).apply {
         scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
         clipToOutline = true
@@ -84,6 +85,8 @@ internal class FloatingPanel(
         addView(head)
         addView(previous)
         addView(current)
+        addView(secondary)
+        secondary.visibility = GONE
         addView(next)
         control(transport, "◀", "Previous song", "prev")
         control(transport, "Ⅱ", "Play or pause", "play")
@@ -95,6 +98,11 @@ internal class FloatingPanel(
     fun artwork(value: Cover?) {
         cover = value
         coverView.setImageBitmap(value?.bitmap)
+    }
+
+    fun secondaryText(value: String) {
+        if (secondary.text != value) secondary.text = value
+        secondary.visibility = if (value.isBlank() || look.small) GONE else VISIBLE
     }
 
     fun scaleText(size: Int) {
@@ -162,6 +170,10 @@ internal class FloatingPanel(
             }
         }
         current.minLines = if (style.on("adaptive")) 1 else 3
+        secondary.textSize = style["secondary"].toFloat()
+        secondary.setTextColor(ink)
+        secondary.alpha = .82f
+        secondary.gravity = current.gravity
         current.setPadding(0, if (card) dp(5) else 0, 0, if (card) dp(5) else 0)
         previous.visibility = if (card && style.on("before")) VISIBLE else GONE
         next.visibility = if (!style.small && !clear && !mini && style.on("after")) VISIBLE else GONE
@@ -184,23 +196,6 @@ internal class FloatingPanel(
     fun showFrame(frame: FloatingFrame) {
         if (frame == last) return
         val changed = last?.current != frame.current
-        if (changed && look.on("adaptive")) {
-            val limit = dp((resources.configuration.screenHeightDp - 100).coerceAtLeast(60))
-            val usable = (width - paddingLeft - paddingRight).coerceAtLeast(1)
-            if (width > 0 && frame.current.length > 48) {
-                val textHeight = android.text.StaticLayout.Builder.obtain(frame.current, 0, frame.current.length, current.paint, usable)
-                    .setLineSpacing(current.lineSpacingExtra, 1f).build().height
-                if (textHeight + dp(120) > limit) {
-                    previous.visibility = GONE
-                    next.visibility = GONE
-                }
-            }
-            if (frame.current.length <= 48) {
-                val card = look.style == GLASS || look.expanded || look.style == KARAOKE
-                previous.visibility = if (card && look.on("before")) VISIBLE else GONE
-                next.visibility = if (!look.small && look.style != CLEAR && look.style != MINI && look.on("after")) VISIBLE else GONE
-            }
-        }
         if (previous.text != frame.previous) previous.text = frame.previous
         if (changed || last?.highlighted != frame.highlighted) {
             current.text = if (frame.highlighted == 0) frame.current else android.text.SpannableString(frame.current).apply {
@@ -218,6 +213,24 @@ internal class FloatingPanel(
                 .setDuration(look["duration"].toLong()).start()
         }
         last = frame
+    }
+
+    private var maxPanelHeight = Int.MAX_VALUE
+    fun capHeight(height: Int) { maxPanelHeight = height }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val reserved = paddingTop + paddingBottom + current.measuredHeight +
+            (if (head.visibility == VISIBLE) head.measuredHeight else 0) +
+            (if (secondary.visibility == VISIBLE) secondary.measuredHeight else 0)
+        val room = reserved + 2 * current.lineHeight <= maxPanelHeight
+        val card = look.style == GLASS || look.expanded || look.style == KARAOKE
+        val before = if (room && card && look.on("before")) VISIBLE else GONE
+        val after = if (room && !look.small && look.style != CLEAR && look.style != MINI && look.on("after")) VISIBLE else GONE
+        if (previous.visibility != before || next.visibility != after) {
+            previous.visibility = before
+            next.visibility = after
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
     }
 
     fun reset() {
@@ -245,7 +258,7 @@ internal class FloatingPanel(
         super.onDetachedFromWindow()
     }
 
-    private val gestures by lazy {
+    private val gestures: android.view.GestureDetector by lazy {
         android.view.GestureDetector(context, object : android.view.GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
@@ -315,7 +328,16 @@ internal class FloatingPanel(
                 xTouch = event.rawX
                 yTouch = event.rawY
             }
-            if (dragging && event.actionMasked == MotionEvent.ACTION_UP) move(0f, 0f, true)
+            if (dragging && event.actionMasked == MotionEvent.ACTION_UP) {
+                move(0f, 0f, true)
+                if (!look.on("swipe")) {
+                    val cancel = MotionEvent.obtain(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    return true
+                }
+            }
         }
         return multi || super.dispatchTouchEvent(event)
     }

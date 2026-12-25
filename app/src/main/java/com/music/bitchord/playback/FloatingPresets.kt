@@ -26,7 +26,7 @@ private val builtIns = linkedMapOf(
     "Battery Saver" to mapOf("profile" to 0, "glass" to 2, "style" to SUBTITLE),
 )
 
-private val allowed = schema.keys - setOf("lockLyrics", "privacy", "lockPause", "pass", "auto", "paused")
+private val allowed = schema.keys - setOf("lockLyrics", "privacy", "lockPause", "pass", "auto", "paused", "language")
 private fun encodePreset(values: Map<String, Int>) = JSONObject(values.filterKeys { it in allowed }).toString()
 private fun decodePreset(text: String): Map<String, Int> {
     val json = JSONObject(text)

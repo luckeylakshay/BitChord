@@ -33,10 +33,26 @@ class FloatingSettings : ComponentActivity() {
     private fun Editor() {
         val prefs = remember { lyricPrefs() }
         var values by remember { mutableStateOf(migrated(prefs.all)) }
+        DisposableEffect(prefs) {
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+                values = migrated(prefs.all)
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
         var tab by rememberSaveable { mutableStateOf("Appearance") }
         var land by rememberSaveable { mutableStateOf(false) }
         var long by rememberSaveable { mutableStateOf(false) }
         val look = Look(values, land)
+        val sample = remember {
+            val bitmap = android.graphics.Bitmap.createBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
+            val cover = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.BL_TR,
+                intArrayOf(0xff28134a.toInt(), 0xfff97a75.toInt(), 0xfff6b861.toInt()))
+            cover.setBounds(0, 0, 80, 80)
+            cover.draw(android.graphics.Canvas(bitmap))
+            Cover(bitmap, 0xffe77858.toInt())
+        }
         fun save(change: Map<String, Int>) {
             values = values + change
             prefs.store(change)
@@ -56,12 +72,15 @@ class FloatingSettings : ComponentActivity() {
                 val area = place(look, maxWidth.value.toInt(), maxHeight.value.toInt(), 120, maxWidth.value.toInt()/2)
                 Column(Modifier.offset(area.x.dp, area.y.dp).width(area.width.dp)
                     .heightIn(max = (maxHeight - area.y.dp).coerceAtLeast(1.dp)).verticalScroll(rememberScrollState())) {
+                    val currentLook by rememberUpdatedState(look)
                     AndroidView(factory = { ctx ->
                         FloatingPanel(ctx, { _, _, _ -> }, { cmd ->
-                            if (cmd in listOf("toggle","cycle")) save(mapOf("state" to (look.state + 1) % 3))
+                            if (cmd in listOf("toggle","cycle")) save(mapOf("state" to (currentLook.state + 1) % 3))
                         }, { _, _ -> }, {})
                     }, modifier = Modifier.fillMaxWidth(), update = { panel ->
+                        panel.artwork(sample)
                         panel.configure(look, "Afterglow", "Night Ferry", true)
+                        panel.secondaryText(if (look["language"] == 2 && !look.small && !long) "Seguimos el agua a casa" else "")
                         panel.showFrame(FloatingFrame("Streetlights ripple in the rain",
                             if (long) "A little lantern in the window paints a silver ribbon all the way across the river" else "We follow the water home",
                             "Through the quiet city"))

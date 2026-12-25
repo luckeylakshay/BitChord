@@ -5,6 +5,23 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FloatingFrameTest {
+    @Test fun compareLookupWorkWithLegacySearch() {
+        val source = List(1024) { LyricLine(it * 1000L, it.toString()) }
+        var reads = 0
+        val counted = object : AbstractList<LyricLine>() {
+            override val size = source.size
+            override fun get(index: Int): LyricLine { reads++; return source[index] }
+        }
+        val expected = counted.indexOfLast { it.timeMs <= 1L }
+        assertEquals(1024, reads)
+        reads = 0
+        assertEquals(expected, lineIndex(counted, 1))
+        assertTrue(reads <= 11)
+        for (second in 0..1024) {
+            assertEquals(second.coerceAtMost(1023), lineIndex(source, second * 1000L))
+        }
+    }
+
     @Test fun deadlinesAndAdjustments() {
         assertEquals(250L, boundaryDelay(1000, 500, 2f))
         assertEquals(1000L, boundaryDelay(1000, 500, .5f))

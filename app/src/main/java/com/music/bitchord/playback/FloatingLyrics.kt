@@ -86,6 +86,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private var disposed = false
     private var attached = false
+    private val language = FloatingLanguage(refresh)
     private val art = FloatingArt(context) { image ->
         panel.artwork(image)
         if (attached) panel.configure(look, title, artist, playing)
@@ -136,11 +137,13 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
         runCatching { ops.startWatchingMode(android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, context.packageName, permission) }
     }
     val visible get() = attached && root.visibility == android.view.View.VISIBLE
-    val interactive get() = power.isInteractive
+    var screenOff = false
+    val interactive get() = !screenOff && power.isInteractive
     val locked get() = lock.isKeyguardLocked || !interactive
     val auto get() = saved["auto"] == 1
     val needsLock get() = saved["lockLyrics"] == 1 && saved["privacy"] != 1
-    fun allowLock(playing: Boolean) = Look(saved).lockAllowed(playing)
+    fun allowLock(playing: Boolean) = lookForMedia.lockAllowed(playing)
+    private val lookForMedia get() = if (look.values === saved) look else Look(saved)
     val wordTiming get() = look.style == KARAOKE || look["profile"] == 2
 
     private val panel: FloatingPanel by lazy {
@@ -151,6 +154,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
         object : android.widget.ScrollView(windowContext) {
             override fun onMeasure(wSpec: Int, hSpec: Int) {
                 val limit = panel.dp(place(look, w, h, 0, cameraX).maxHeight)
+                panel.capHeight(limit)
                 val size = MeasureSpec.getSize(hSpec)
                 super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(if (size > 0) minOf(size, limit) else limit, MeasureSpec.AT_MOST))
             }
@@ -218,8 +222,8 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             dragX = (params.x - panel.dp(look.dim("edge"))).toFloat()
             dragY = (params.y - panel.dp(look.dim("edge"))).toFloat()
         }
-        dragX = (dragX + dx).coerceIn(0f, availableWidth.toFloat())
-        dragY = (dragY + dy).coerceIn(0f, availableHeight.toFloat())
+        dragX = dragFraction(dragX / availableWidth, dx, availableWidth) * availableWidth
+        dragY = dragFraction(dragY / availableHeight, dy, availableHeight) * availableHeight
         val snap = panel.dp(look["snap"])
         fun percent(v: Float, bound: Int): Int = when {
             save && v < snap -> 0
@@ -241,7 +245,30 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
         requestLayout()
     }
 
+    private var morph: android.animation.ValueAnimator? = null
+    private var animatedWidth: Int? = null
+    private fun stopMorph() {
+        morph?.cancel()
+        morph = null
+        animatedWidth = null
+    }
+
+    private fun morphWidth(from: Int, to: Int) {
+        stopMorph()
+        if (!attached || !look.animated || look["motion"] != 4 ||
+            !android.animation.ValueAnimator.areAnimatorsEnabled() || from == to) return
+        morph = android.animation.ValueAnimator.ofInt(from, to).apply {
+            duration = look["duration"].toLong()
+            addUpdateListener {
+                animatedWidth = if (it.animatedFraction >= 1f) null else it.animatedValue as Int
+                requestLayout()
+            }
+            start()
+        }
+    }
+
     private fun scale(factor: Float, save: Boolean) {
+        stopMorph()
         val key = look.widthKey
         val opt = schema.getValue(key)
         zoom *= factor
@@ -315,7 +342,8 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private var attributesDirty = false
     private fun layout() {
         val density = windowContext.resources.displayMetrics.density
-        val area = place(look, w, h, (root.height / density).roundToInt(), cameraX)
+        val sized = animatedWidth?.let { look.copy(values = look.values + (look.widthKey to it)) } ?: look
+        val area = place(sized, w, h, (root.height / density).roundToInt(), cameraX)
         val target = panel.dp(area.width)
         availableWidth = (panel.dp(w - look.dim("edge") * 2) - target).coerceAtLeast(1)
         availableHeight = (panel.dp(h - look.dim("edge") * 2) - root.height).coerceAtLeast(1)
@@ -363,12 +391,17 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     }
 
     fun render(active: Boolean, lines: List<LyricLine>?, position: Long, loading: Boolean, index: Int,
-               song: String, performer: String, image: String?) {
+               song: String, performer: String, image: String?, trackId: String) {
         if (disposed) return
-        if (locked || (!active && saved["paused"] != 1) || FloatingLyrics.snoozed) return hide()
-        if (!attached && !Settings.canDrawOverlays(context)) {
-            FloatingLyrics.enabled.value = false
-            return hide()
+        if (FloatingLyrics.snoozed) return hide()
+        when (overlayAction(active || saved["paused"] == 1, interactive, lock.isKeyguardLocked,
+            attached || Settings.canDrawOverlays(context))) {
+            OverlayAction.HIDE -> return hide()
+            OverlayAction.DISABLE -> {
+                FloatingLyrics.enabled.value = false
+                return hide()
+            }
+            OverlayAction.SHOW -> Unit
         }
         if (!attached || dirty) measureArea()
         val gap = index < 0 || lines?.getOrNull(index)?.isGap == true
@@ -385,6 +418,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             wasGap = gap
             val land = windowContext.resources.configuration.orientation == 2
             val behavior = if (land && saved["land"] != 0) saved["land"] else if (fullscreen) saved["full"] else 0
+            val previousLook = look
             look = Look(saved, land)
             val pass = look.on("pass")
             val untouchable = pass || behavior == 3
@@ -400,6 +434,9 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             root.visibility = if (behavior == 3) android.view.View.INVISIBLE else android.view.View.VISIBLE
             if (behavior == 1 || (gap && look.on("instrument"))) look = look.copy(values = saved + ("style" to PILL))
             else if (behavior == 2) look = look.copy(values = saved + ("style" to SUBTITLE))
+            if (previousLook.style != look.style || previousLook.state != look.state) {
+                morphWidth(previousLook[previousLook.widthKey], look[look.widthKey])
+            }
             panel.configure(look, title, artist, playing)
             if (Build.VERSION.SDK_INT >= 31 && dialog != null) blurChanged.accept(wm.isCrossWindowBlurEnabled)
         }
@@ -410,6 +447,8 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             root.scrollTo(0, 0)
         }
         panel.showFrame(frame)
+        panel.secondaryText(language.text(trackId, lines,
+            if (look.small || root.visibility != android.view.View.VISIBLE) 0 else look["language"], index))
         if (!attached) {
             try {
                 layout()
@@ -428,9 +467,11 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             attached = false
             dragging = false
             zoom = 1f
+            stopMorph()
             root.removeCallbacks(placement)
             queued = false
             panel.reset()
+            language.clear()
             art.show(null)
             if (dialog != null) detachDialog() else runCatching { wm.removeViewImmediate(root) }
         }
@@ -439,6 +480,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     fun dispose() {
         disposed = true
         art.dispose()
+        language.dispose()
         FloatingLyrics.snoozed = false
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
         runCatching { ops.stopWatchingMode(permission) }

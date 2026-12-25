@@ -28,6 +28,8 @@ internal val sections = linkedMapOf(
         Option("indicator", "Playback indicator", 1), Option("compactText", "Lyrics in compact island", 1),
     ),
     "Typography" to listOf(
+        pick("language", "Second line via BitChord’s Google provider (sends lyrics)", 0, "Off", "Romanized", "Translated"),
+        Option("secondary", "Second line size · sp", 16, 10, 32),
         Option("size", "Text size · sp", 20, 12, 40),
         pick("face", "Typeface", 0, "Sans", "Serif", "Monospace", "Rounded"),
         Option("bold", "Bold active line", 1),
@@ -111,7 +113,10 @@ internal fun migrated(values: Map<String, *>): Map<String, Int> {
 
 internal fun Context.lyricPrefs(): SharedPreferences {
     val prefs = getSharedPreferences("floating_lyrics", Context.MODE_PRIVATE)
-    if (!prefs.contains("left")) prefs.store(migrated(prefs.all))
+    if (!prefs.contains("left")) {
+        val lock = if (com.music.bitchord.data.settings.AppSettings.syncedLyrics.value) 1 else 0
+        prefs.store(migrated(prefs.all) + ("lockLyrics" to lock))
+    }
     return prefs
 }
 internal fun SharedPreferences.store(values: Map<String, Int>) {
