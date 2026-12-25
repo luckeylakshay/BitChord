@@ -1,0 +1,47 @@
+name: Floating lyrics Android
+on:
+  push:
+    branches: [feature/floating-lyrics]
+permissions:
+  contents: read
+jobs:
+  phone:
+    if: github.repository == 'luckeylakshay/BitChord'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Restore development key
+        env:
+          KEY: ${{ secrets.FLOATING_DEV_KEY }}
+        run: |
+          test -n "$KEY"
+          mkdir -p ~/.android
+          printf '%s' "$KEY" | base64 -d > ~/.android/debug.keystore
+      - name: Build and test phone
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDevDebug :app:testDevDebugUnitTest --max-workers=3
+      - name: Verify universal APK
+        run: |
+          cp app/build/outputs/apk/dev/debug/*universal*.apk BitChord-Floating.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs BitChord-Floating.apk
+          "$tools/aapt" dump badging BitChord-Floating.apk | grep "^package: name='com.dev.bitchord'"
+          sha256sum BitChord-Floating.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-Floating
+          path: |
+            BitChord-Floating.apk
+            SHA256SUMS
+          if-no-files-found: error
