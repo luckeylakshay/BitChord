@@ -27,12 +27,21 @@ internal class FloatingPanel(
     private val current = lyric()
     private val next = lyric()
     private val caption = lyric()
+    private val coverView = android.widget.ImageView(context).apply {
+        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+        clipToOutline = true
+        background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(Color.DKGRAY) }
+    }
+    private var cover: Cover? = null
+    private val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val quick = LinearLayout(context)
+    private val extra = LinearLayout(context)
     private val toolbar = LinearLayout(context)
     private val transport = LinearLayout(context)
     private var last: FloatingFrame? = null
     private var ink = Color.WHITE
     private var accent = 0xffff96ad.toInt()
-    private val hideTools = Runnable { toolbar.visibility = GONE }
+    private val hideTools = Runnable { toolbar.visibility = GONE; quick.visibility = GONE; extra.visibility = GONE }
     private val collapse = Runnable { action("collapse") }
 
     fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
@@ -60,7 +69,19 @@ internal class FloatingPanel(
         control(toolbar, "×", "Close floating lyrics", "close")
         addView(toolbar)
         toolbar.visibility = GONE
-        addView(caption)
+        control(quick, "A−", "Smaller text", "smaller")
+        control(quick, "A+", "Larger text", "larger")
+        control(quick, "◐−", "Less opaque", "less")
+        control(quick, "◐+", "More opaque", "more")
+        control(extra, "◈", "Next style", "style")
+        control(extra, "⌖", "Lock or unlock position", "lock")
+        control(extra, "1m", "Hide for a minute", "snooze")
+        addView(quick)
+        addView(extra)
+        hideTools.run()
+        head.addView(coverView, LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) })
+        head.addView(caption, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(head)
         addView(previous)
         addView(current)
         addView(next)
@@ -69,6 +90,17 @@ internal class FloatingPanel(
         control(transport, "▶", "Next song", "next")
         addView(transport)
         setOnTouchListener { _, e -> gestures.onTouchEvent(e); true }
+    }
+
+    fun artwork(value: Cover?) {
+        cover = value
+        coverView.setImageBitmap(value?.bitmap)
+    }
+
+    fun scaleText(size: Int) {
+        current.textSize = size.toFloat()
+        previous.textSize = size * .76f
+        next.textSize = size * .76f
     }
 
     fun configure(style: Look, title: String, artist: String, playing: Boolean) {
@@ -91,10 +123,15 @@ internal class FloatingPanel(
             island -> Color.BLACK
             else -> 0xff211e2d.toInt()
         })
-        val highlight = androidx.core.graphics.ColorUtils.blendARGB(base, if (dark) 0xffa97999.toInt() else Color.WHITE, .22f)
+        val tint = cover?.tint?.takeIf { style.on("albumTint") && style["profile"] != 0 }
+        val toned = if (tint == null || style["tintColor"] != 0) base else
+            androidx.core.graphics.ColorUtils.blendARGB(base, tint, .23f)
+        accent = if (tint == null) (if (dark) 0xffff96ad.toInt() else 0xff8a1646.toInt())
+            else androidx.core.graphics.ColorUtils.blendARGB(tint, if (dark) Color.WHITE else Color.BLACK, .65f)
+        val highlight = androidx.core.graphics.ColorUtils.blendARGB(toned, if (dark) 0xffa97999.toInt() else Color.WHITE, .22f)
         background = if (clear) null else GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            if (solid || island) intArrayOf(base, base) else intArrayOf(highlight, base)
+            if (solid || island) intArrayOf(toned, toned) else intArrayOf(highlight, toned)
         ).apply {
             cornerRadius = dp(if (style.small) 90 else style.dim("radius")).toFloat()
             setStroke(dp(style["stroke"]), androidx.core.graphics.ColorUtils.setAlphaComponent(
@@ -131,20 +168,39 @@ internal class FloatingPanel(
         val titleOnly = island && style.small && !style.on("compactText")
         current.visibility = if (titleOnly) GONE else VISIBLE
         caption.visibility = if (titleOnly || mini || (style.on("info") && !style.small)) VISIBLE else GONE
+        coverView.visibility = if (cover != null && style.on("art") && style["profile"] != 0) VISIBLE else GONE
+        head.visibility = if (coverView.visibility == VISIBLE || caption.visibility == VISIBLE) VISIBLE else GONE
         caption.text = (if (style.on("indicator") && playing) "♫  " else "") + listOf(title, artist).filter { it.isNotBlank() }.joinToString("  ·  ")
         transport.visibility = if (style.on("transport") && !style.small) VISIBLE else GONE
         (transport.getChildAt(1) as TextView).text = if (playing) "Ⅱ" else "▷"
-        for (row in listOf(transport, toolbar)) for (i in 0 until row.childCount) {
+        for (row in listOf(transport, toolbar, quick, extra)) for (i in 0 until row.childCount) {
             (row.getChildAt(i) as TextView).setTextColor(ink)
         }
         removeCallbacks(collapse)
-        if (style.expanded && style["collapse"] > 0 && isAttachedToWindow) postDelayed(collapse, style["collapse"] * 1000L)
+        if (style.expanded && style["collapse"] > 0) postDelayed(collapse, style["collapse"] * 1000L)
         resize()
     }
 
     fun showFrame(frame: FloatingFrame) {
         if (frame == last) return
         val changed = last?.current != frame.current
+        if (changed && look.on("adaptive")) {
+            val limit = dp((resources.configuration.screenHeightDp - 100).coerceAtLeast(60))
+            val usable = (width - paddingLeft - paddingRight).coerceAtLeast(1)
+            if (width > 0 && frame.current.length > 48) {
+                val textHeight = android.text.StaticLayout.Builder.obtain(frame.current, 0, frame.current.length, current.paint, usable)
+                    .setLineSpacing(current.lineSpacingExtra, 1f).build().height
+                if (textHeight + dp(120) > limit) {
+                    previous.visibility = GONE
+                    next.visibility = GONE
+                }
+            }
+            if (frame.current.length <= 48) {
+                val card = look.style == GLASS || look.expanded || look.style == KARAOKE
+                previous.visibility = if (card && look.on("before")) VISIBLE else GONE
+                next.visibility = if (!look.small && look.style != CLEAR && look.style != MINI && look.on("after")) VISIBLE else GONE
+            }
+        }
         if (previous.text != frame.previous) previous.text = frame.previous
         if (changed || last?.highlighted != frame.highlighted) {
             current.text = if (frame.highlighted == 0) frame.current else android.text.SpannableString(frame.current).apply {
@@ -172,14 +228,21 @@ internal class FloatingPanel(
         current.scaleY = 1f
         removeCallbacks(hideTools)
         removeCallbacks(collapse)
-        toolbar.visibility = GONE
+        hideTools.run()
         last = null
     }
 
-    private fun tools() {
-        toolbar.visibility = if (toolbar.visibility == VISIBLE) GONE else VISIBLE
+    private fun tools(all: Boolean = false) {
+        toolbar.visibility = if (!all && toolbar.visibility == VISIBLE) GONE else VISIBLE
+        quick.visibility = if (all) VISIBLE else GONE
+        extra.visibility = quick.visibility
         removeCallbacks(hideTools)
         postDelayed(hideTools, 6500)
+    }
+
+    override fun onDetachedFromWindow() {
+        reset()
+        super.onDetachedFromWindow()
     }
 
     private val gestures by lazy {
@@ -203,7 +266,7 @@ internal class FloatingPanel(
             }
             override fun onLongPress(e: MotionEvent) {
                 when (look["hold"]) {
-                    0 -> tools()
+                    0 -> tools(true)
                     1 -> action("settings")
                 }
             }
@@ -233,6 +296,8 @@ internal class FloatingPanel(
             dragging = false
         }
         if (event.pointerCount > 1 && !multi) {
+            if (dragging) move(0f, 0f, true)
+            dragging = false
             multi = true
             val cancel = MotionEvent.obtain(event)
             cancel.action = MotionEvent.ACTION_CANCEL

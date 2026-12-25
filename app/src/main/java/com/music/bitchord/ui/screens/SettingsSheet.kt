@@ -1608,6 +1608,15 @@ fun SettingsScreen(
                 if (!hide && !syncedLyrics) AppSettings.setSyncedLyrics(true)
             }
             val hideLyricsTitle = stringResource(R.string.hide_lyrics_preview)
+            row("Floating lyrics", "lyrics", "island", "overlay", "glass") {
+                SettingsRow(
+                    icon = SfIcons.BlurOn,
+                    title = "Floating lyrics",
+                    subtitle = "Appearance, island, gestures and lock screen",
+                    trailing = {},
+                    onClick = { context.startActivity(Intent(context, com.music.bitchord.playback.FloatingSettings::class.java)) },
+                )
+            }
             row(hideLyricsTitle, "lyrics", "hide", "preview", "synced", "translation", "lrclib") {
                 SettingsRow(
                     icon = SfIcons.VisibilityOff,

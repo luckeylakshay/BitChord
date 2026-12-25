@@ -42,7 +42,7 @@ class FloatingSettings : ComponentActivity() {
             prefs.store(change)
         }
         val calibration = calibration(look.prefix)
-        val pages = sections + mapOf("Calibration" to calibration)
+        val pages = sections + mapOf("Calibration" to calibration, "Presets" to emptyList())
         val options = pages[tab].orEmpty()
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -99,7 +99,8 @@ class FloatingSettings : ComponentActivity() {
                         Setting(Option("offset", "Timing offset · ms", 0, -5000, 5000), ms,
                             { ms = it }, { AppSettings.setLyricsOffsetMs(it) })
                     }
-                    TextButton(onClick = { save(options.associate { it.key to it.default }) }) { Text("Reset section") }
+                    if (tab == "Presets") Presets(values, ::save)
+                    else TextButton(onClick = { save(options.associate { it.key to it.default }) }) { Text("Reset section") }
                 }
             }
         }

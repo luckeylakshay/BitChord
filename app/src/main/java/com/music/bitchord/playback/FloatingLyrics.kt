@@ -51,7 +51,9 @@ internal fun FloatingLyricsButton() {
         onLongClickLabel = "Floating lyrics settings",
         onLongClick = { context.startActivity(Intent(context, FloatingSettings::class.java)) },
         onClick = {
+        val settings = context.lyricPrefs()
         when {
+            settings.getInt("pass", 0) == 1 -> settings.store(mapOf("pass" to 0))
             enabled -> FloatingLyrics.enabled.value = false
             Settings.canDrawOverlays(context) -> FloatingLyrics.enabled.value = true
             else -> {
@@ -84,6 +86,11 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private var disposed = false
     private var attached = false
+    private val art = FloatingArt(context) { image ->
+        panel.artwork(image)
+        if (attached) panel.configure(look, title, artist, playing)
+    }
+    private val wake = Runnable { FloatingLyrics.snoozed = false; if (!disposed) refresh() }
     private val prefs = context.lyricPrefs()
     private var saved = migrated(prefs.all)
     private var look = Look(saved)
@@ -99,6 +106,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private var w = 1
     private var h = 1
     private var line = ""
+    private var dragging = false
     private var dragX = 0f
     private var dragY = 0f
     private var zoom = 1f
@@ -205,7 +213,8 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private fun move(dx: Float, dy: Float, save: Boolean) {
         if (!attached) return
         val p = look.prefix
-        if (dragX == 0f && dragY == 0f && !save) {
+        if (!dragging && !save) {
+            dragging = true
             dragX = (params.x - panel.dp(look.dim("edge"))).toFloat()
             dragY = (params.y - panel.dp(look.dim("edge"))).toFloat()
         }
@@ -222,6 +231,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
         val values = mapOf(p+"left" to x, p+"top" to y, p+"placement" to 3)
         look = look.copy(values = look.values + values)
         if (save) {
+            dragging = false
             if (look.on("haptic") && snap > 0 && (x == 0 || x == 100 || y == 0 || y == 100))
                 root.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             prefs.store(values)
@@ -245,7 +255,10 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
 
     private val placement = Runnable {
         queued = false
-        if (attached) layout()
+        if (attached) {
+            if (zoom != 1f && look.on("scaleText")) panel.scaleText(look["size"])
+            layout()
+        }
     }
 
     private fun requestLayout() {
@@ -255,6 +268,51 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
         }
     }
 
+    private var dialog: android.app.Dialog? = null
+    private var watchingBlur = false
+    private val blurChanged = java.util.function.Consumer<Boolean> { enabled ->
+        if (Build.VERSION.SDK_INT >= 31 && attached) {
+            dialog?.window?.setBackgroundBlurRadius(panel.dp(look.blur(enabled)))
+        }
+    }
+
+    private fun attach() {
+        if (Build.VERSION.SDK_INT >= 31 && look.blur(true) > 0) {
+            // A platform Window is needed for cross-window blur. No pixels are captured.
+            val host = android.app.Dialog(windowContext, android.R.style.Theme_Translucent_NoTitleBar)
+            val win = requireNotNull(host.window)
+            win.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            win.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+                setColor(0x01000000)
+                cornerRadius = panel.dp(if (look.small) 90 else look.dim("radius")).toFloat()
+            })
+            host.setContentView(root)
+            win.attributes = params
+            dialog = host
+            try {
+                host.show()
+                wm.addCrossWindowBlurEnabledListener(blurChanged)
+                watchingBlur = true
+                win.setBackgroundBlurRadius(panel.dp(look.blur(wm.isCrossWindowBlurEnabled)))
+                return
+            } catch (_: RuntimeException) {
+                detachDialog()
+            }
+        }
+        wm.addView(root, params)
+    }
+
+    private fun detachDialog() {
+        if (Build.VERSION.SDK_INT >= 31 && watchingBlur) {
+            runCatching { wm.removeCrossWindowBlurEnabledListener(blurChanged) }
+            watchingBlur = false
+        }
+        runCatching { dialog?.dismiss() }
+        (root.parent as? android.view.ViewGroup)?.removeView(root)
+        dialog = null
+    }
+
+    private var attributesDirty = false
     private fun layout() {
         val density = windowContext.resources.displayMetrics.density
         val area = place(look, w, h, (root.height / density).roundToInt(), cameraX)
@@ -263,13 +321,15 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
         availableHeight = (panel.dp(h - look.dim("edge") * 2) - root.height).coerceAtLeast(1)
         val x = panel.dp(area.x)
         val y = panel.dp(area.y)
-        if (params.width == target && params.x == x && params.y == y) return
+        if (!attributesDirty && params.width == target && params.x == x && params.y == y) return
+        attributesDirty = false
         params.width = target
         params.x = x
         params.y = y
         if (attached) {
             try {
-                wm.updateViewLayout(root, params)
+                val win = dialog?.window
+                if (win == null) wm.updateViewLayout(root, params) else win.attributes = params
             } catch (_: RuntimeException) {
                 FloatingLyrics.enabled.value = false
                 hide()
@@ -280,6 +340,16 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private fun command(cmd: String) {
         when (cmd) {
             "close" -> FloatingLyrics.enabled.value = false
+            "style" -> prefs.store(mapOf("style" to (look.style + 1) % 7))
+            "lock" -> prefs.store(mapOf("locked" to 1 - look["locked"]))
+            "smaller", "larger" -> prefs.store(mapOf("size" to (look["size"] + if (cmd == "larger") 2 else -2).coerceIn(12, 40)))
+            "less", "more" -> prefs.store(mapOf("opacity" to (look["opacity"] + if (cmd == "more") 10 else -10).coerceIn(10, 100)))
+            "snooze" -> {
+                FloatingLyrics.snoozed = true
+                hide()
+                main.removeCallbacks(wake)
+                main.postDelayed(wake, 60_000L)
+            }
             "settings" -> context.startActivity(Intent(context, FloatingSettings::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "cycle", "toggle", "collapse" -> {
                 if (look.style == ISLAND) prefs.store(mapOf("state" to when {
@@ -293,7 +363,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     }
 
     fun render(active: Boolean, lines: List<LyricLine>?, position: Long, loading: Boolean, index: Int,
-               song: String, performer: String) {
+               song: String, performer: String, image: String?) {
         if (disposed) return
         if (locked || (!active && saved["paused"] != 1) || FloatingLyrics.snoozed) return hide()
         if (!attached && !Settings.canDrawOverlays(context)) {
@@ -301,7 +371,11 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             return hide()
         }
         if (!attached || dirty) measureArea()
-        val gap = lines?.getOrNull(index)?.isGap == true
+        val gap = index < 0 || lines?.getOrNull(index)?.isGap == true
+        if (wasGap && !gap && saved["autoExpand"] == 1 && saved["style"] == ISLAND && saved["state"] == 0) {
+            prefs.store(mapOf("state" to 1))
+        }
+        if (dirty && attached && Build.VERSION.SDK_INT >= 31 && (dialog != null) != (Look(saved).blur(true) > 0)) hide()
         if (dirty || !attached || title != song || artist != performer || playing != active ||
             (saved["instrument"] == 1 && gap != wasGap)) {
             dirty = false
@@ -312,11 +386,24 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             val land = windowContext.resources.configuration.orientation == 2
             val behavior = if (land && saved["land"] != 0) saved["land"] else if (fullscreen) saved["full"] else 0
             look = Look(saved, land)
+            val pass = look.on("pass")
+            val untouchable = pass || behavior == 3
+            params.flags = if (untouchable) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            params.alpha = when {
+                behavior == 3 -> 0f
+                !pass -> 1f
+                Build.VERSION.SDK_INT >= 31 -> minOf(.75f, context.getSystemService(android.hardware.input.InputManager::class.java)?.maximumObscuringOpacityForTouch ?: 0f)
+                else -> .75f
+            }
+            attributesDirty = true
             root.visibility = if (behavior == 3) android.view.View.INVISIBLE else android.view.View.VISIBLE
             if (behavior == 1 || (gap && look.on("instrument"))) look = look.copy(values = saved + ("style" to PILL))
             else if (behavior == 2) look = look.copy(values = saved + ("style" to SUBTITLE))
             panel.configure(look, title, artist, playing)
+            if (Build.VERSION.SDK_INT >= 31 && dialog != null) blurChanged.accept(wm.isCrossWindowBlurEnabled)
         }
+        art.show(image?.takeIf { visible && look["profile"] != 0 && (look.on("art") || look.on("albumTint")) })
         val frame = floatingFrame(lines, position, loading, index, wordTiming)
         if (line != frame.current) {
             line = frame.current
@@ -326,8 +413,9 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
         if (!attached) {
             try {
                 layout()
-                wm.addView(root, params)
+                attach()
                 attached = true
+                art.show(image?.takeIf { visible && look["profile"] != 0 && (look.on("art") || look.on("albumTint")) })
             } catch (_: RuntimeException) {
                 FloatingLyrics.enabled.value = false
             }
@@ -338,15 +426,20 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     fun hide() {
         if (attached) {
             attached = false
+            dragging = false
+            zoom = 1f
             root.removeCallbacks(placement)
             queued = false
             panel.reset()
-            runCatching { wm.removeViewImmediate(root) }
+            art.show(null)
+            if (dialog != null) detachDialog() else runCatching { wm.removeViewImmediate(root) }
         }
     }
 
     fun dispose() {
         disposed = true
+        art.dispose()
+        FloatingLyrics.snoozed = false
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
         runCatching { ops.stopWatchingMode(permission) }
         main.removeCallbacksAndMessages(null)

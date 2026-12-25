@@ -1237,6 +1237,10 @@ class PlaybackService : MediaLibraryService() {
     /** The song [serviceLyrics] belong to: the previous track's lines never time against the next one. */
     private var serviceLyricsFor: String? = null
     private var lastPublishedSubtitle: String? = null
+    private var renderedLyric: String? = null
+    private var renderedLabel = ""
+    private var lyricItem: androidx.media3.common.MediaItem? = null
+    private var lyricSong: Song? = null
     private var lyricsTickerJob: Job? = null
 
     /**
@@ -9936,7 +9940,12 @@ class PlaybackService : MediaLibraryService() {
         lyricsTickerJob = null
         if (player?.currentMediaItem == null) floatingLyrics.hide()
         val exoPlayer = player ?: return
-        val currentSong = exoPlayer.currentMediaItem?.toSong() ?: return
+        val item = exoPlayer.currentMediaItem ?: return
+        if (lyricItem !== item) {
+            lyricItem = item
+            lyricSong = item.toSong()
+        }
+        val currentSong = lyricSong ?: return
         val lines = serviceLyrics?.takeIf { serviceLyricsFor == currentSong.videoId }
         val pos = exoPlayer.currentPosition
         val adjusted = pos - AppSettings.lyricsOffsetMs.value
@@ -9944,7 +9953,7 @@ class PlaybackService : MediaLibraryService() {
         val floating = FloatingLyrics.enabled.value
         if (floating) {
             floatingLyrics.render(exoPlayer.isPlaying, lines, adjusted, serviceLyricsFor == null, index,
-                currentSong.title, currentSong.artist)
+                currentSong.title, currentSong.artist, currentSong.thumbnailUrl)
         }
         val showMedia = if (floatingLyrics.locked) floatingLyrics.allowLock(exoPlayer.isPlaying)
             else AppSettings.syncedLyrics.value
@@ -9970,7 +9979,11 @@ class PlaybackService : MediaLibraryService() {
         val subtitleText = if (!inCar && lines != null && (lines.lastOrNull()?.timeMs ?: 0L) > 0L && showMedia) {
             val currentLine = lines.getOrNull(index)
             if (currentLine != null && !currentLine.isGap && currentLine.text.isNotBlank()) {
-                "♪ ${currentLine.text}"
+                if (renderedLyric != currentLine.text) {
+                    renderedLyric = currentLine.text
+                    renderedLabel = "♪ ${currentLine.text}"
+                }
+                renderedLabel
             } else {
                 currentSong.artist
             }
