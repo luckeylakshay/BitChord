@@ -1232,6 +1232,7 @@ class PlaybackService : MediaLibraryService() {
     private val sessionSongHistory = mutableListOf<Song>()
 
     private var serviceLyricsJob: Job? = null
+    private lateinit var floatingLyrics: FloatingLyricsWindow
     private var serviceLyrics: List<LyricLine>? = null
     /** The song [serviceLyrics] belong to: the previous track's lines never time against the next one. */
     private var serviceLyricsFor: String? = null
@@ -1748,6 +1749,17 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        floatingLyrics = FloatingLyricsWindow(this)
+        scope.launch {
+            FloatingLyrics.enabled.collect { enabled ->
+                if (!enabled) floatingLyrics.hide()
+                if (!AppSettings.syncedLyrics.value) loadLyricsForCurrentTrack()
+                if (enabled && player?.isPlaying == true) {
+                    startLyricsTicker()
+                    updateLyricSubtitle()
+                }
+            }
+        }
 
         if (com.music.bitchord.data.innertube.Innertube.cookie == null) {
             com.music.bitchord.data.innertube.Innertube.cookie = com.music.bitchord.auth.AuthStore(this).cookie
@@ -9684,6 +9696,7 @@ class PlaybackService : MediaLibraryService() {
 
 
     override fun onDestroy() {
+        floatingLyrics.dispose()
         runCatching { unregisterReceiver(carConnectionReceiver) }
         runCatching { unregisterReceiver(screenStateReceiver) }
         crossfade?.cancelAutoMixVisual()
@@ -9831,21 +9844,22 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun loadLyricsForCurrentTrack() {
+        serviceLyricsJob?.cancel()
+        serviceLyricsFor = null
+        serviceLyrics = null
+        floatingLyrics.hide()
         val currentSong = player?.currentMediaItem?.toSong() ?: run {
-            serviceLyrics = null
             stopLyricsTicker()
             return
         }
 
-        if (!AppSettings.syncedLyrics.value) {
-            serviceLyrics = null
+        if (!AppSettings.syncedLyrics.value && !FloatingLyrics.enabled.value) {
             stopLyricsTicker()
             return
         }
 
         val trackDurationMs = (player?.duration ?: 0L).takeIf { it > 0 } ?: 0L
 
-        serviceLyricsJob?.cancel()
         serviceLyricsJob = scope.launch(Dispatchers.IO) {
             val localUri = currentSong.localUri
             val embedded = localUri?.let { EmbeddedLyrics.forUri(this@PlaybackService, it) }
@@ -9866,12 +9880,14 @@ class PlaybackService : MediaLibraryService() {
                 lines = found?.lines?.takeIf(EmbeddedLyrics::isSynced) ?: embedded ?: found?.lines
             }
             withContext(Dispatchers.Main) {
+                if (player?.currentMediaItem?.toSong()?.videoId != currentSong.videoId) return@withContext
                 serviceLyrics = lines
                 serviceLyricsFor = currentSong.videoId
                 // Paused too: a track chosen while paused shows its own first line now, not on Play.
                 updateLyricSubtitle()
             }
         }
+        if (player?.isPlaying == true) startLyricsTicker()
     }
 
     private fun startLyricsTicker() {
@@ -9885,16 +9901,21 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun stopLyricsTicker() {
+        floatingLyrics.hide()
         lyricsTickerJob?.cancel()
         lyricsTickerJob = null
         updateLyricSubtitle()
     }
 
     private fun updateLyricSubtitle() {
+        if (player?.currentMediaItem == null) floatingLyrics.hide()
         val exoPlayer = player ?: return
         val currentSong = exoPlayer.currentMediaItem?.toSong() ?: return
         val lines = serviceLyrics?.takeIf { serviceLyricsFor == currentSong.videoId }
         val pos = exoPlayer.currentPosition
+        if (FloatingLyrics.enabled.value) {
+            floatingLyrics.render(exoPlayer.isPlaying, lines, pos, serviceLyricsFor == null)
+        }
         // Not while a car is connected. Each line is a fresh now-playing update, every
         // couple of seconds, and Android Auto redraws Now Playing and its queue on each
         // one: a driver scrolling the queue was thrown back to the top. Lyrics streaming

@@ -995,6 +995,7 @@ fun NowPlayingScreen(
     /** The platform's Settings-backed AutoMix control, sized by the queue row. */
     queueAutoMixControl: (@Composable (Modifier) -> Unit)? = null,
     onOpenMenu: () -> Unit,
+    floatingLyricsButton: (@Composable () -> Unit)? = null,
     onOpenAlbum: (String) -> Unit,
     /**
      * Opens an artist's page. [browseId] is null for anyone but the lead credit:
@@ -2825,6 +2826,7 @@ fun NowPlayingScreen(
                                     showRevertCue = showRevertCue,
                                     onToggleLike = onToggleLike,
                                     onOpenMenu = onOpenMenu,
+                                    floatingLyricsButton = floatingLyricsButton,
                                     onOpenAlbum = onOpenAlbum,
                                     onOpenArtist = onOpenArtist,
                                     iconSize = 25.dp,
@@ -4543,6 +4545,7 @@ fun NowPlayingScreen(
                             // song using the device's Liked playlist, which needs no
                             // account. YouTube downloads keep their account identity.
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                floatingLyricsButton?.invoke()
                                 if (signedIn || song.usesDeviceLikes(signedIn)) {
                                     val liked = likeStatus == LikeStatus.LIKE
                                     CircleGlyph(

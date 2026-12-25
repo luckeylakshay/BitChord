@@ -2757,6 +2757,7 @@ private fun BitChordApp(
                     }?.displayName?.takeIf(String::isNotBlank)
             }
         NowPlayingScreen(
+            floatingLyricsButton = { com.music.bitchord.playback.FloatingLyricsButton() },
             song = displayedSong,
             playedBy = playedBy,
             accountName = account?.name,
