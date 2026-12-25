@@ -27,7 +27,10 @@ jobs:
           test -n "$KEY"
           umask 077
           printf '%s' "$KEY" | base64 -d > "$RUNNER_TEMP/floating.p12"
-          keytool -exportcert -keystore "$RUNNER_TEMP/floating.p12" -storetype PKCS12 -storepass android -alias androiddebugkey -file "$RUNNER_TEMP/public.der"
+          alias=$(keytool -list -keystore "$RUNNER_TEMP/floating.p12" -storetype PKCS12 -storepass android | awk -F, '/PrivateKeyEntry/{print $1}')
+          test -n "$alias"
+          echo "DEV_ALIAS=$alias" >> "$GITHUB_ENV"
+          keytool -exportcert -keystore "$RUNNER_TEMP/floating.p12" -storetype PKCS12 -storepass android -alias "$alias" -file "$RUNNER_TEMP/public.der"
           openssl x509 -inform DER -in "$RUNNER_TEMP/public.der" -noout -subject -fingerprint -sha256
       - name: Build and test phone
         run: |
@@ -36,7 +39,7 @@ jobs:
             -Pandroid.injected.signing.store.file="$RUNNER_TEMP/floating.p12" \
             -Pandroid.injected.signing.store.type=PKCS12 \
             -Pandroid.injected.signing.store.password=android \
-            -Pandroid.injected.signing.key.alias=androiddebugkey \
+            -Pandroid.injected.signing.key.alias="$DEV_ALIAS" \
             -Pandroid.injected.signing.key.password=android
       - name: Summarize phone tests
         run: |
