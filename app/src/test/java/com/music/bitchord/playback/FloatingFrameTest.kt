@@ -5,6 +5,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FloatingFrameTest {
+    @Test fun onlyUnlockedPlaybackCanShow() {
+        assertEquals(OverlayAction.SHOW, overlayAction(true, true, false, true))
+        assertEquals(OverlayAction.HIDE, overlayAction(false, true, false, true))
+        assertEquals(OverlayAction.HIDE, overlayAction(true, false, false, true))
+        assertEquals(OverlayAction.HIDE, overlayAction(true, true, true, true))
+        assertEquals(OverlayAction.DISABLE, overlayAction(true, true, false, false))
+    }
+
     private val lines = listOf(LyricLine(100, "A"), LyricLine(200, "B"), LyricLine(300, ""))
 
     @Test fun seeksAndGaps() {

@@ -78,10 +78,14 @@ internal class FloatingLyricsWindow(private val context: Context) {
     )
 
     fun render(playing: Boolean, lines: List<LyricLine>?, position: Long, loading: Boolean) {
-        if (disposed || !playing || !power.isInteractive || lock.isKeyguardLocked) return hide()
-        if (!Settings.canDrawOverlays(context)) {
-            FloatingLyrics.enabled.value = false
-            return hide()
+        if (disposed) return
+        when (overlayAction(playing, power.isInteractive, lock.isKeyguardLocked, Settings.canDrawOverlays(context))) {
+            OverlayAction.DISABLE -> {
+                FloatingLyrics.enabled.value = false
+                return hide()
+            }
+            OverlayAction.HIDE -> return hide()
+            OverlayAction.SHOW -> Unit
         }
         val frame = floatingFrame(lines, position, loading)
         if (panel.text != frame.current) panel.text = frame.current

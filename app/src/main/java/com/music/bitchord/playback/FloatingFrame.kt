@@ -4,6 +4,14 @@ import com.music.bitchord.data.lyrics.LyricLine
 
 internal data class FloatingFrame(val previous: String, val current: String, val next: String)
 
+internal enum class OverlayAction { SHOW, HIDE, DISABLE }
+
+internal fun overlayAction(playing: Boolean, interactive: Boolean, locked: Boolean, permitted: Boolean) = when {
+    !permitted -> OverlayAction.DISABLE
+    !playing || !interactive || locked -> OverlayAction.HIDE
+    else -> OverlayAction.SHOW
+}
+
 internal fun floatingFrame(lines: List<LyricLine>?, position: Long, loading: Boolean): FloatingFrame {
     if (loading) return FloatingFrame("", "Finding lyrics…", "")
     if (lines == null || lines.none { it.timeMs > 0 }) {

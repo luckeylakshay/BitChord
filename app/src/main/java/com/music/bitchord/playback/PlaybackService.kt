@@ -2847,7 +2847,10 @@ class PlaybackService : MediaLibraryService() {
                 it.mediaItemCount > 0 && (it.playWhenReady || AppSettings.lockScreenWhenPaused.value)
             } == true
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOff(context, playing)
+                Intent.ACTION_SCREEN_OFF -> {
+                    floatingLyrics.hide()
+                    com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOff(context, playing)
+                }
                 Intent.ACTION_SCREEN_ON -> com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOn(context, playing)
                 Intent.ACTION_USER_PRESENT -> com.music.bitchord.ui.lockscreen.LockScreenController.onUserPresent()
             }
@@ -9867,16 +9870,22 @@ class PlaybackService : MediaLibraryService() {
             // them synced, which is all a lock-screen line can follow.
             var lines: List<LyricLine>? = embedded?.takeIf(EmbeddedLyrics::isSynced)
             if (lines == null) {
-                val found = LyricsRepository.lyrics(
-                    videoId = currentSong.videoId,
-                    title = currentSong.title,
-                    artist = currentSong.artist,
-                    durationMs = trackDurationMs,
-                    album = currentSong.albumName,
-                    sources = AppSettings.lyricsSources.value,
-                    order = AppSettings.lyricsSourceOrder.value,
-                    prioritizeSyllableSync = AppSettings.prioritizeSyllableSync.value,
-                )
+                val found = try {
+                    LyricsRepository.lyrics(
+                        videoId = currentSong.videoId,
+                        title = currentSong.title,
+                        artist = currentSong.artist,
+                        durationMs = trackDurationMs,
+                        album = currentSong.albumName,
+                        sources = AppSettings.lyricsSources.value,
+                        order = AppSettings.lyricsSourceOrder.value,
+                        prioritizeSyllableSync = AppSettings.prioritizeSyllableSync.value,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
                 lines = found?.lines?.takeIf(EmbeddedLyrics::isSynced) ?: embedded ?: found?.lines
             }
             withContext(Dispatchers.Main) {
@@ -9914,7 +9923,8 @@ class PlaybackService : MediaLibraryService() {
         val lines = serviceLyrics?.takeIf { serviceLyricsFor == currentSong.videoId }
         val pos = exoPlayer.currentPosition
         if (FloatingLyrics.enabled.value) {
-            floatingLyrics.render(exoPlayer.isPlaying, lines, pos, serviceLyricsFor == null)
+            val adjusted = (pos - AppSettings.lyricsOffsetMs.value).coerceAtLeast(0L)
+            floatingLyrics.render(exoPlayer.isPlaying, lines, adjusted, serviceLyricsFor == null)
         }
         // Not while a car is connected. Each line is a fresh now-playing update, every
         // couple of seconds, and Android Auto redraws Now Playing and its queue on each

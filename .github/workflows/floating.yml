@@ -25,17 +25,35 @@ jobs:
           KEY: ${{ secrets.FLOATING_DEV_KEY }}
         run: |
           test -n "$KEY"
-          mkdir -p ~/.android
-          printf '%s' "$KEY" | base64 -d > ~/.android/debug.keystore
+          umask 077
+          printf '%s' "$KEY" | base64 -d > "$RUNNER_TEMP/floating.p12"
+          keytool -exportcert -keystore "$RUNNER_TEMP/floating.p12" -storetype PKCS12 -storepass android -alias androiddebugkey -file "$RUNNER_TEMP/public.der"
+          openssl x509 -inform DER -in "$RUNNER_TEMP/public.der" -noout -subject -fingerprint -sha256
       - name: Build and test phone
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDevDebug :app:testDevDebugUnitTest --max-workers=3
+          ./gradlew :app:assembleDevDebug :app:testDevDebugUnitTest --max-workers=3 \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/floating.p12" \
+            -Pandroid.injected.signing.store.type=PKCS12 \
+            -Pandroid.injected.signing.store.password=android \
+            -Pandroid.injected.signing.key.alias=androiddebugkey \
+            -Pandroid.injected.signing.key.password=android
+      - name: Summarize phone tests
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in pathlib.Path("app/build/test-results/testDevDebugUnitTest").glob("TEST-*.xml")]
+          assert any(s.get("name", "").endswith("FloatingFrameTest") for s in suites)
+          for key in ["tests", "failures", "errors", "skipped"]:
+              print(key, sum(int(s.get(key, 0)) for s in suites))
+          PY
       - name: Verify universal APK
         run: |
           cp app/build/outputs/apk/dev/debug/*universal*.apk BitChord-Floating.apk
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/apksigner" verify --print-certs BitChord-Floating.apk
+          "$tools/apksigner" verify --print-certs BitChord-Floating.apk | tee certificate.txt
+          expected=$(sha256sum "$RUNNER_TEMP/public.der" | cut -d' ' -f1)
+          grep -F "certificate SHA-256 digest: $expected" certificate.txt
           "$tools/aapt" dump badging BitChord-Floating.apk | grep "^package: name='com.dev.bitchord'"
           sha256sum BitChord-Floating.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -44,4 +62,5 @@ jobs:
           path: |
             BitChord-Floating.apk
             SHA256SUMS
+            certificate.txt
           if-no-files-found: error
