@@ -57,7 +57,9 @@ internal fun Presets(values: Map<String, Int>, applyValues: (Map<String, Int>) -
                 runCatching {
                     requireNotNull(resolver.openInputStream(uri)).bufferedReader().use { reader ->
                         val buffer = java.nio.CharBuffer.allocate(16385)
-                        while (buffer.hasRemaining() && reader.read(buffer) >= 0) Unit
+                        while (buffer.hasRemaining()) {
+                            if (reader.read(buffer) < 0) break
+                        }
                         require(buffer.hasRemaining())
                         buffer.flip()
                         decodePreset(buffer.toString())
