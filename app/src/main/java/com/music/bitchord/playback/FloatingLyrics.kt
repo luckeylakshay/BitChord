@@ -4,11 +4,15 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.Display
 import android.view.WindowManager
-import android.widget.TextView
+import android.view.Gravity
+import kotlin.math.roundToInt
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,24 +62,66 @@ internal fun FloatingLyricsButton() {
 }
 
 internal class FloatingLyricsWindow(private val context: Context) {
-    private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val windowContext by lazy {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val display = (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+                .getDisplay(Display.DEFAULT_DISPLAY)
+            context.createDisplayContext(display)
+                .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+        } else context
+    }
+    private val wm by lazy { windowContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager }
     private val lock = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private var disposed = false
     private var attached = false
-    private val panel = TextView(context).apply {
-        setBackgroundColor(0xDD151525.toInt())
-        setTextColor(-1)
-        textSize = 20f
-        setPadding(32, 32, 32, 32)
-        setOnClickListener { FloatingLyrics.enabled.value = false }
+    private val prefs = context.getSharedPreferences("floating_lyrics", Context.MODE_PRIVATE)
+    private var xFraction = prefs.getFloat("x", .5f)
+    private var yFraction = prefs.getFloat("y", .22f)
+    private val panel: FloatingPanel by lazy {
+        FloatingPanel(windowContext, ::move) { if (attached) layout() }.apply {
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (attached) this@FloatingLyricsWindow.layout()
+            }
+        }
     }
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
         PixelFormat.TRANSLUCENT
-    )
+    ).apply { gravity = Gravity.TOP or Gravity.LEFT }
+
+    private fun move(dx: Float, dy: Float, save: Boolean) {
+        if (!attached) return
+        layout(dx, dy)
+        if (save) prefs.edit().putFloat("x", xFraction).putFloat("y", yFraction).apply()
+    }
+
+    private fun layout(dx: Float = 0f, dy: Float = 0f) {
+        val config = windowContext.resources.configuration
+        val width = panel.dp(config.screenWidthDp)
+        val height = panel.dp(config.screenHeightDp)
+        val target = minOf(panel.dp(350), (width - panel.dp(16)).coerceAtLeast(1))
+        val maxX = (width - target).coerceAtLeast(1)
+        val maxY = (height - panel.height - panel.dp(24)).coerceAtLeast(1)
+        xFraction = dragFraction(xFraction, dx, maxX)
+        yFraction = dragFraction(yFraction, dy, maxY)
+        val x = (xFraction * maxX).roundToInt()
+        val y = (yFraction * maxY).roundToInt()
+        if (params.width == target && params.x == x && params.y == y) return
+        params.width = target
+        params.x = x
+        params.y = y
+        if (attached) {
+            try {
+                wm.updateViewLayout(panel, params)
+            } catch (_: RuntimeException) {
+                FloatingLyrics.enabled.value = false
+                hide()
+            }
+        }
+    }
 
     fun render(playing: Boolean, lines: List<LyricLine>?, position: Long, loading: Boolean) {
         if (disposed) return
@@ -88,7 +134,9 @@ internal class FloatingLyricsWindow(private val context: Context) {
             OverlayAction.SHOW -> Unit
         }
         val frame = floatingFrame(lines, position, loading)
-        if (panel.text != frame.current) panel.text = frame.current
+        panel.showFrame(frame)
+        layout()
+        if (!FloatingLyrics.enabled.value) return
         if (!attached) {
             try {
                 wm.addView(panel, params)
@@ -102,6 +150,7 @@ internal class FloatingLyricsWindow(private val context: Context) {
     fun hide() {
         if (attached) {
             attached = false
+            panel.reset()
             runCatching { wm.removeViewImmediate(panel) }
         }
     }

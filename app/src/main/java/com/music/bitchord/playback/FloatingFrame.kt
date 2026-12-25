@@ -6,6 +6,9 @@ internal data class FloatingFrame(val previous: String, val current: String, val
 
 internal enum class OverlayAction { SHOW, HIDE, DISABLE }
 
+internal fun dragFraction(start: Float, delta: Float, range: Int): Float =
+    (start + delta / range.coerceAtLeast(1)).coerceIn(0f, 1f)
+
 internal fun overlayAction(playing: Boolean, interactive: Boolean, locked: Boolean, permitted: Boolean) = when {
     !permitted -> OverlayAction.DISABLE
     !playing || !interactive || locked -> OverlayAction.HIDE

@@ -5,6 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FloatingFrameTest {
+    @Test fun dragStaysOnScreen() {
+        assertEquals(0.75f, dragFraction(.5f, 25f, 100), .001f)
+        assertEquals(0f, dragFraction(.5f, -100f, 10), .001f)
+        assertEquals(1f, dragFraction(.5f, 100f, 0), .001f)
+    }
+
     @Test fun onlyUnlockedPlaybackCanShow() {
         assertEquals(OverlayAction.SHOW, overlayAction(true, true, false, true))
         assertEquals(OverlayAction.HIDE, overlayAction(false, true, false, true))
