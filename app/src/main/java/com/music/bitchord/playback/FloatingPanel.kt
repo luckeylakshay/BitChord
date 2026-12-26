@@ -3,6 +3,7 @@ package com.music.bitchord.playback
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -84,7 +85,7 @@ internal class FloatingPanel(
         head.addView(caption, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(head)
         addView(previous)
-        addView(current)
+        addView(current, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         addView(secondary)
         secondary.visibility = GONE
         addView(next)
@@ -117,13 +118,13 @@ internal class FloatingPanel(
         val dark = style["theme"] == 1 || (style["theme"] == 0 && night)
         fun color(key: String, fallback: Int) = if (style[key] == 0) fallback else style[key] or Color.BLACK
         ink = color("activeColor", if (dark) Color.WHITE else 0xff191626.toInt())
-        val muted = color("inactiveColor", ink)
         val clear = style.style == CLEAR
         val mini = style.style == MINI
         val island = style.style == ISLAND
         val card = style.style == GLASS || style.expanded || style.style == KARAOKE
-        val pad = dp(style["padding"])
-        val vertical = if (style.small) pad / 2 else pad
+        val radius = if (style.small) 32 else style.dim("radius")
+        val pad = dp(maxOf(style["padding"], (radius * .31f).roundToInt() + 2))
+        val vertical = maxOf(dp((radius * .31f).roundToInt() + 2), if (style.small) pad / 2 else pad)
         setPadding(pad, vertical, pad, vertical)
         val solid = style["glass"] == 2
         val base = color("tintColor", when {
@@ -131,21 +132,25 @@ internal class FloatingPanel(
             island -> Color.BLACK
             else -> 0xff211e2d.toInt()
         })
-        val tint = cover?.tint?.takeIf { style.on("albumTint") && style["profile"] != 0 }
-        val toned = if (tint == null || style["tintColor"] != 0) base else
-            androidx.core.graphics.ColorUtils.blendARGB(base, tint, .23f)
-        accent = if (tint == null) (if (dark) 0xffff96ad.toInt() else 0xff8a1646.toInt())
-            else androidx.core.graphics.ColorUtils.blendARGB(tint, if (dark) Color.WHITE else Color.BLACK, .65f)
-        val highlight = androidx.core.graphics.ColorUtils.blendARGB(toned, if (dark) 0xffa97999.toInt() else Color.WHITE, .22f)
+        val palette = (if (dark) cover?.dark else cover?.light)?.takeIf { style.on("albumTint") }
+        val toned = color("tintColor", palette?.background?.toArgb() ?: base)
+        val white = androidx.core.graphics.ColorUtils.calculateLuminance(toned) < .18
+        val foreground = if (white) Color.WHITE else Color.BLACK
+        fun readable(value: Int) = if (androidx.core.graphics.ColorUtils.calculateContrast(value, toned) >= 4.5) value else foreground
+        ink = color("activeColor", readable(palette?.onBackground?.toArgb() ?: ink))
+        val muted = color("inactiveColor", readable(palette?.onBackgroundVariant?.toArgb() ?: ink))
+        accent = readable(palette?.accent?.toArgb() ?: if (white) 0xffff96ad.toInt() else 0xff8a1646.toInt())
+        val highlight = androidx.core.graphics.ColorUtils.blendARGB(toned, accent, .08f)
         background = if (clear) null else GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             if (solid || island) intArrayOf(toned, toned) else intArrayOf(highlight, toned)
         ).apply {
-            cornerRadius = dp(if (style.small) 90 else style.dim("radius")).toFloat()
+            cornerRadius = dp(radius).toFloat()
             setStroke(dp(style["stroke"]), androidx.core.graphics.ColorUtils.setAlphaComponent(
                 color("borderColor", Color.WHITE), style["border"] * 255 / 100))
             alpha = if (solid) 255 else style["opacity"] * 255 / 100
         }
+        clipToOutline = !clear
         elevation = if (clear) 0f else dp(style["shadow"]).toFloat()
         minimumHeight = dp(style.dim(if (style.expanded) "expandedHeight" else "height"))
         val family = listOf("sans-serif", "serif", "monospace", "sans-serif-rounded")[style["face"]]
@@ -169,6 +174,9 @@ internal class FloatingPanel(
                 line.ellipsize = TextUtils.TruncateAt.END
             }
         }
+        current.includeFontPadding = true
+        current.setHorizontallyScrolling(false)
+        current.breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
         current.minLines = if (style.on("adaptive")) 1 else 3
         secondary.textSize = style["secondary"].toFloat()
         secondary.setTextColor(ink)

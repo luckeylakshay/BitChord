@@ -204,6 +204,15 @@ private data class Seed(
     val topBandLuminance: Float,
 )
 
+/** Main-thread cache access shared by Now Playing and the service overlay. */
+suspend fun overlayPalette(url: String, bitmap: ImageBitmap?, dark: Boolean): ArtworkPalette? =
+    withContext(Dispatchers.Main) {
+        val seed = seedCache[url] ?: bitmap?.let { image ->
+            withContext(Dispatchers.Default) { seedOf(image) }?.also { seedCache[url] = it }
+        }
+        seed?.toPalette(dark)
+    }
+
 private fun seedOf(bitmap: ImageBitmap): Seed? {
     fun swatches(clearFilters: Boolean) =
         paletteSwatches(bitmap, SWATCH_COUNT, clearFilters)

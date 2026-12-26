@@ -58,7 +58,7 @@ jobs:
           expected=$(sha256sum "$RUNNER_TEMP/public.der" | cut -d' ' -f1)
           test "$expected" = "2c9217a7fe24c1b65225da19c31e2f9abe30ac16560b7cfbe8b67caa07395085"
           grep -F "certificate SHA-256 digest: $expected" certificate.txt
-          "$tools/aapt" dump badging BitChord-Floating.apk | grep "^package: name='com.dev.bitchord' versionCode='49'"
+          "$tools/aapt" dump badging BitChord-Floating.apk | grep "^package: name='com.dev.bitchord' versionCode='50'"
           "$tools/aapt" dump badging BitChord-Floating.apk > badging.txt
           if grep -q '^application-debuggable' badging.txt; then exit 1; fi
           sha256sum BitChord-Floating.apk > SHA256SUMS

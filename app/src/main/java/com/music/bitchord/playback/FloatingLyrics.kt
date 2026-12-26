@@ -185,7 +185,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.LEFT
@@ -440,7 +440,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             panel.configure(look, title, artist, playing)
             if (Build.VERSION.SDK_INT >= 31 && dialog != null) blurChanged.accept(wm.isCrossWindowBlurEnabled)
         }
-        art.show(image?.takeIf { visible && look["profile"] != 0 && (look.on("art") || look.on("albumTint")) })
+        if (attached) art.show(image?.takeIf { visible && ((look["profile"] != 0 && look.on("art")) || look.on("albumTint")) }, look["profile"] == 0)
         val frame = floatingFrame(lines, position, loading, index, wordTiming)
         if (line != frame.current) {
             line = frame.current
@@ -454,7 +454,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
                 layout()
                 attach()
                 attached = true
-                art.show(image?.takeIf { visible && look["profile"] != 0 && (look.on("art") || look.on("albumTint")) })
+                art.show(image?.takeIf { visible && ((look["profile"] != 0 && look.on("art")) || look.on("albumTint")) }, look["profile"] == 0)
             } catch (_: RuntimeException) {
                 FloatingLyrics.enabled.value = false
             }
