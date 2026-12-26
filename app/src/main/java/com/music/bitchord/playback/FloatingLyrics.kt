@@ -159,6 +159,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
                 super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(if (size > 0) minOf(size, limit) else limit, MeasureSpec.AT_MOST))
             }
             override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+                if (panel.timeline.browsing && ev.y + scrollY in panel.timeline.top.toFloat()..panel.timeline.bottom.toFloat()) return false
                 if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) super.onInterceptTouchEvent(ev)
                 return ev.pointerCount == 1 && ev.y > panel.dp(36) &&
                     (canScrollVertically(-1) || canScrollVertically(1)) && super.onInterceptTouchEvent(ev)
@@ -368,6 +369,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private fun command(cmd: String) {
         when (cmd) {
             "close" -> FloatingLyrics.enabled.value = false
+            "material" -> prefs.store(mapOf("surface" to (look["surface"] + 1) % 5))
             "style" -> prefs.store(mapOf("style" to (look.style + 1) % 8))
             "lock" -> prefs.store(mapOf("locked" to 1 - look["locked"]))
             "smaller", "larger" -> prefs.store(mapOf("size" to (look["size"] + if (cmd == "larger") 2 else -2).coerceIn(12, 40)))
@@ -444,10 +446,13 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
         val frame = floatingFrame(lines, position, loading, index, wordTiming)
         if (line != frame.current) {
             line = frame.current
-            root.scrollTo(0, 0)
+            if (!panel.timeline.browsing) root.scrollTo(0, 0)
         }
+        panel.timeline.bind(if (look.playerForm && look.on("history")) lines else null, index, look)
         panel.showFrame(frame)
-        if (attached && look.showProgress) panel.progress.sync()
+        if (attached && look.showProgress && (progressTrack != trackId || progressLine != index)) panel.progress.sync()
+        progressTrack = trackId
+        progressLine = index
         panel.secondaryText(language.text(trackId, lines,
             if (look.small || root.visibility != android.view.View.VISIBLE) 0 else look["language"], index))
         if (!attached) {
@@ -462,6 +467,9 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             }
         }
     }
+    private var previousForm = GLASS
+    private var progressTrack = ""
+    private var progressLine = -2
     private var wasGap = false
 
     fun hide() {

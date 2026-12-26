@@ -18,12 +18,13 @@ internal data class Cover(val bitmap: Bitmap?, val tint: Int, val dark: ArtworkP
 internal class FloatingArt(private val context: Context, private val changed: (Cover?) -> Unit) {
     private val recent = LruCache<String, Cover>(6)
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private var cacheMode = false
     private var source: String? = null
     private var job: Job? = null
 
     fun show(url: String?, cachedOnly: Boolean = false) {
-        if (source == url && !cachedOnly && url != null && recent.get(url) == null && job?.isActive != true) source = null
-        if (source == url) return
+        if (source == url && cacheMode == cachedOnly) return
+        cacheMode = cachedOnly
         source = url
         job?.cancel()
         val cached = url?.let { recent.get(it) }

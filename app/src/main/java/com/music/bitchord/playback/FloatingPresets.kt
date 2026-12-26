@@ -15,8 +15,11 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 
 private val builtIns = linkedMapOf(
+    "Focus" to mapOf("style" to FOCUS, "after" to 0),
+    "AMOLED" to mapOf("style" to GLASS, "surface" to 3, "border" to 0, "shadow" to 0),
+    "Expanded Player" to mapOf("style" to MINI, "art" to 1, "progress" to 1),
     "Apple Music Glass" to mapOf("style" to GLASS),
-    "Dynamic Island" to mapOf("style" to ISLAND, "state" to 0, "tap" to 1, "opacity" to 100),
+    "Ambient Island" to mapOf("style" to ISLAND, "placement" to 2, "state" to 0, "tap" to 1, "opacity" to 100),
     "Liquid Glass" to mapOf("glass" to 1, "opacity" to 57, "profile" to 2, "border" to 32),
     "Everyday" to mapOf("style" to MINI, "art" to 1, "transport" to 1),
     "Gaming" to mapOf("style" to SUBTITLE, "profile" to 0, "after" to 0, "opacity" to 42),

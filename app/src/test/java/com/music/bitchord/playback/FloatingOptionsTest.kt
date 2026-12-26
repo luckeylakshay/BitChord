@@ -17,6 +17,15 @@ class FloatingOptionsTest {
         assertFalse(Look(mapOf("surface" to 3)).album)
     }
 
+    @Test fun detachedAndBottomRespectTheSameSafeArea() {
+        val island = Look(mapOf("style" to ISLAND, "state" to 0))
+        val top = place(island, 360, 720, 70, 5)
+        assertEquals(77, top.x)
+        val bottom = place(island.copy(values = island.values + ("placement" to 4)), 360, 720, 70, 5)
+        assertEquals(642, bottom.y)
+        assertTrue(top.y < bottom.y)
+    }
+
     @Test fun migration() {
         val v = migrated(mapOf("x" to .3f, "y" to .6f, "compact" to true, "size" to 22, "width" to 290f))
         assertEquals(30, v["left"])

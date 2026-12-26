@@ -32,6 +32,8 @@ internal val sections = linkedMapOf(
     "Playback controls" to listOf(
         pick("progress", "Interactive progress", 1, "Off", "Expanded only", "All except compact"),
         Option("transport", "Show controls on other cards", 0),
+        Option("history", "Lyrics timeline in expanded player", 0),
+        Option("tapSeek", "Tap timeline lines to seek", 0),
         Option("buttons", "Expanded player controls", 1),
     ),
     "Typography" to listOf(
@@ -88,7 +90,7 @@ internal val sections = linkedMapOf(
     ),
 )
 internal fun calibration(prefix: String) = listOf(
-    pick(prefix+"placement", "Placement", 0, "Automatic", "Camera aligned", "Below status bar", "Free"),
+    pick(prefix+"placement", "Placement", 2, "Automatic", "Notch aligned", "Detached", "Free", "Bottom"),
     Option(prefix+"left", "Horizontal position %", 50, 0, 100),
     Option(prefix+"top", "Vertical position %", 22, 0, 100),
     Option(prefix+"width", "Window width · dp", 330, 150, 800),
@@ -143,7 +145,7 @@ internal data class Look(val values: Map<String, Int>, val landscape: Boolean = 
     val expanded get() = style == ISLAND && state == 2
     val widthKey get() = prefix + when {
         style == ISLAND && small -> "pillWidth"
-        expanded -> "expanded"
+        playerForm -> "expanded"
         else -> "width"
     }
     val playerForm get() = style == MINI || expanded
@@ -171,6 +173,7 @@ internal fun place(look: Look, w: Int, h: Int, content: Int, cameraX: Int?): Pla
         else -> edge + freeX * look.dim("left") / 100
     }
     val y = when {
+        anchored && look.dim("placement") == 4 -> top + freeY
         anchored -> top
         look.style == SUBTITLE && look.dim("placement") != 3 -> top + freeY
         else -> top + freeY * look.dim("top") / 100

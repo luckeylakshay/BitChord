@@ -1,4 +1,4 @@
-# BitChord Dev · Floating Lyrics V2
+# BitChord Dev · LyricFlow
 
 This unofficial GPLv3 fork changes the Android phone player and playback service.
 See the [license](../LICENSE), [V1 release](https://github.com/luckeylakshay/BitChord/releases/tag/v1.12-floating.1)
@@ -7,18 +7,73 @@ Use the commit linked by Actions to reproduce a particular checkpoint.
 
 ## Update in place
 
-Install **BitChord-Floating.apk** from the V2 release on Android 8 or newer.
+Install **BitChord-Floating.apk** from the LyricFlow release on Android 8 or newer.
 Leave BitChord Dev installed. Back up irreplaceable playlists first. Allow
 installation from the browser if Android asks, choose **Update**, then revoke
 the browser's installation permission. If asked to uninstall, cancel and
 check the installed package and signer. The production application stays separate.
 
-V1 and V2 share `com.dev.bitchord`. The version code increases from 48 to 49.
+V1 and V2 share `com.dev.bitchord`. The version code increases from V2 code 49 to LyricFlow code 50.
 The release workflow checks the SHA-256 of the certificate against the V1 release
 and verifies the package, version code, signature and non-debuggable build.
 Keep the existing FLOATING_DEV_KEY Actions secret. Changing it prevents upgrades.
 Existing account data, playback preferences and playlists stay in the same
 sandbox. Only floating preferences are migrated. Verify them on your phone.
+
+## LyricFlow on Galaxy F17 5G
+
+Long-press the Now Playing window icon to open Floating Studio. Select
+Appearance → Style. Focus removes headers. Apple Music Glass emphasizes
+three lines. Expanded Player adds the real media-session seek control and
+time labels. Ambient Island is optional. A double tap expands or restores.
+For song progress on other cards choose Playback controls → Interactive
+progress → All except compact. Unknown durations disable the seek bar.
+
+For Infinity-U use Calibration → Detached. Try Bottom for a low pill, Free
+for dragging, or Notch aligned for horizontal alignment below the safe area.
+Repeat for landscape. Placement is constrained to Android's usable region.
+This does not customize Samsung Now Bar or require a specific One UI release.
+
+Choose Album Glass to use the player palette. Manual background colors take
+precedence. Select Auto beside custom colors to restore theme behavior.
+Battery Saver uses available cached colors. The first uncached cover can fall
+back to the base material. The Studio sample is illustrative. Actual photos,
+blur, system insets and Android text scaling vary by device.
+
+Enable Playback controls → Lyrics timeline in expanded player, then Browse
+lyrics. The list holds its place until Return to current. Tap timeline lines
+to seek is a separate opt-in. Drag the panel outside the bar or timeline.
+
+### F17 checks for this release
+
+- Record Android and One UI versions from Settings → About phone → Software
+  information. Check the update prompt, saved playlists, login and preferences.
+- Take a screenshot on Home and in ordinary non-secure apps with Soft Glass,
+  Solid and Enhanced native blur. Verify unrelated secure surfaces retain
+  their protections. The overlay no longer requests secure capture exclusion.
+- Compare the same album in Now Playing and Album Glass. Reset manual colors.
+  Skip rapidly, repeat with cached covers in Battery Saver and test offline.
+- Test a very narrow card, large font and long English and Hindi lines. Check
+  corners, glyphs and scrolling after rapid pinch and drag. Test snapping.
+- Scrub in both directions and cancel with a second finger. Pause, resume,
+  change speed and switch tracks mid-scrub. Verify live streams disable seeking.
+  Browse history, return to current, then test opt-in timestamp seeks.
+- Verify the Infinity-U, time, 5G, battery, notifications and privacy indicators
+  remain clear on opaque and edge-to-edge apps, in fullscreen and after rotation.
+  Repeat the general acceptance checklist below for all three profiles.
+
+### Changes from V2
+
+Both hosts used the same secure flag. It was removed only for the lyrics
+window. V2 used an independent one-pixel tint blended at 23 percent. The new
+code shares the player seed cache and palette builder. Differences can remain
+when Now Playing uses supplied key colors or another image URL. The panel
+now reserves corner and player space during measurement. Window updates
+remain frame-coalesced. The seek UI reads the existing player at one-second
+intervals while shown and playing. It cancels pending callbacks on detach.
+Lyrics still use the independent boundary schedule. No device performance
+numbers have been collected. Per-form positions, progress rings, edge docking
+and direct preview resizing are deferred. Width is shared by size class.
 
 ## Controls
 
@@ -33,7 +88,7 @@ sandbox. Only floating preferences are migrated. Verify them on your phone.
 - Tap for settings, mode and close controls. Hold for size, opacity, style,
   movement lock and a one-minute snooze. Double-tap to expand or minimize.
   Configure gestures individually. A horizontal fling can skip if enabled.
-- Choose the Dynamic Island preset for tap-to-cycle. In Calibration switch
+- Choose the Ambient Island preset for tap-to-cycle. In Calibration switch
   between portrait and landscape to adjust each layout. Camera alignment
   uses the reported cutout center below the protected status area. Free mode
   uses manual horizontal and vertical percentages.
@@ -137,8 +192,8 @@ require device checks. The overlay follows phone playback, not remote Cast
 clocks. Official Last.fm and authenticated add-on credentials are unavailable.
 
 For a reversible fallback turn floating lyrics off, disable automatic activation
-and use Battery Saver. Android usually blocks installing version 48 over 49.
-For a data-preserving rollback, rebuild the V1 code from commit 21d3c33 with a
+and use Battery Saver. Android usually blocks installing version 49 over 50.
+For a data-preserving rollback, rebuild the V2 code from commit b0cc060 with a
 higher version code than the installed build and the same signer. Verify
 that any data written by the newer build is compatible before installing.
 Do not blindly downgrade or uninstall. Uninstalling clears app data. Only use

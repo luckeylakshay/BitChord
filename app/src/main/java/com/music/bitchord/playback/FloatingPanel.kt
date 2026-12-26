@@ -40,6 +40,7 @@ internal class FloatingPanel(
     private val extra = LinearLayout(context)
     private val toolbar = LinearLayout(context)
     val progress = FlowProgress(context)
+    val timeline = FlowTimeline(context) { progress.player?.invoke() }
     private val transport = LinearLayout(context)
     private var last: FloatingFrame? = null
     private var ink = Color.WHITE
@@ -76,6 +77,7 @@ internal class FloatingPanel(
         control(quick, "A+", "Larger text", "larger")
         control(quick, "◐−", "Less opaque", "less")
         control(quick, "◐+", "More opaque", "more")
+        control(extra, "◑", "Change material", "material")
         control(extra, "◈", "Next style", "style")
         control(extra, "⌖", "Lock or unlock position", "lock")
         control(extra, "1m", "Hide for a minute", "snooze")
@@ -93,6 +95,7 @@ internal class FloatingPanel(
         control(transport, "◀", "Previous song", "prev")
         control(transport, "Ⅱ", "Play or pause", "play")
         control(transport, "▶", "Next song", "next")
+        addView(timeline)
         addView(progress)
         control(transport, "⌄", "Collapse", "toggle")
         addView(transport)
@@ -203,11 +206,13 @@ internal class FloatingPanel(
         next.visibility = if (!style.small && !clear && !mini && style.on("after")) VISIBLE else GONE
         val titleOnly = island && style.small && !style.on("compactText")
         current.visibility = if (titleOnly) GONE else VISIBLE
-        caption.visibility = if (style.style != FOCUS && (titleOnly || mini || (style.on("info") && !style.small))) VISIBLE else GONE
+        caption.visibility = if (style.style != FOCUS && (titleOnly || style.playerForm || (style.on("info") && !style.small))) VISIBLE else GONE
         coverView.visibility = if (style.style != FOCUS && cover?.bitmap != null && style.on("art") && style["profile"] != 0) VISIBLE else GONE
         head.visibility = if (coverView.visibility == VISIBLE || caption.visibility == VISIBLE) VISIBLE else GONE
+        caption.setSingleLine(false)
         caption.maxLines = if (style.playerForm) 2 else 1
         caption.text = (if (style.on("indicator") && playing) "♫  " else "") + listOf(title, artist).filter { it.isNotBlank() }.joinToString("  ·  ")
+        timeline.colors(ink, accent)
         progress.style(style, accent)
         transport.visibility = if ((if (style.playerForm) style.on("buttons") else style.on("transport")) && !style.small && style.style != FOCUS) VISIBLE else GONE
         (transport.getChildAt(1) as TextView).text = if (playing) "Ⅱ" else "▷"
@@ -246,6 +251,8 @@ internal class FloatingPanel(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         val reserved = paddingTop + paddingBottom + current.measuredHeight +
+            (if (progress.visibility == VISIBLE) progress.measuredHeight else 0) +
+            (if (transport.visibility == VISIBLE) transport.measuredHeight else 0) +
             (if (head.visibility == VISIBLE) head.measuredHeight else 0) +
             (if (secondary.visibility == VISIBLE) secondary.measuredHeight else 0)
         val room = reserved + 2 * current.lineHeight <= maxPanelHeight
@@ -260,6 +267,7 @@ internal class FloatingPanel(
     }
 
     fun reset() {
+        timeline.clearHistory()
         current.animate().cancel()
         current.alpha = 1f
         current.translationY = 0f
@@ -330,7 +338,8 @@ internal class FloatingPanel(
     private var multi = false
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            progressHit = progress.visibility == VISIBLE && event.y >= progress.top && event.y <= progress.bottom
+            progressHit = (timeline.visibility == VISIBLE && event.y >= timeline.top && event.y <= timeline.bottom) ||
+                progress.visibility == VISIBLE && event.y >= progress.top && event.y <= progress.bottom
             multi = false
             xTouch = event.rawX
             yTouch = event.rawY
