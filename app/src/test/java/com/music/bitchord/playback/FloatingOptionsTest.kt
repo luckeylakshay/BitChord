@@ -6,6 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FloatingOptionsTest {
+    @Test fun progressAndForms() {
+        assertNull(seekTarget(-1, 50))
+        assertEquals(500L, seekTarget(1000, 5000))
+        assertEquals(1000L, seekTarget(1000, 10001))
+        assertTrue(Look(mapOf("style" to MINI)).showProgress)
+        assertFalse(Look(mapOf("style" to FOCUS)).showProgress)
+        assertFalse(Look(mapOf("style" to PILL, "progress" to 2)).showProgress)
+        assertTrue(Look(mapOf("profile" to 0, "surface" to 1)).album)
+        assertFalse(Look(mapOf("surface" to 3)).album)
+    }
+
     @Test fun migration() {
         val v = migrated(mapOf("x" to .3f, "y" to .6f, "compact" to true, "size" to 22, "width" to 290f))
         assertEquals(30, v["left"])

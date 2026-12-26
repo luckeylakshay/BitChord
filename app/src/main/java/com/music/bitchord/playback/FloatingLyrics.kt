@@ -72,7 +72,7 @@ internal fun FloatingLyricsButton() {
     }
 }
 
-internal class FloatingLyricsWindow(private val context: Context, private val refresh: () -> Unit, private val transport: (String) -> Unit) {
+internal class FloatingLyricsWindow(private val context: Context, private val refresh: () -> Unit, private val player: () -> androidx.media3.common.Player?, private val transport: (String) -> Unit) {
     private val windowContext by lazy {
         if (Build.VERSION.SDK_INT >= 30) {
             val display = (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
@@ -147,7 +147,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     val wordTiming get() = look.style == KARAOKE || look["profile"] == 2
 
     private val panel: FloatingPanel by lazy {
-        FloatingPanel(windowContext, ::move, ::command, ::scale) { requestLayout() }
+        FloatingPanel(windowContext, ::move, ::command, ::scale) { requestLayout() }.also { it.progress.player = player }
     }
 
     private val root: android.widget.ScrollView by lazy {
@@ -368,7 +368,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
     private fun command(cmd: String) {
         when (cmd) {
             "close" -> FloatingLyrics.enabled.value = false
-            "style" -> prefs.store(mapOf("style" to (look.style + 1) % 7))
+            "style" -> prefs.store(mapOf("style" to (look.style + 1) % 8))
             "lock" -> prefs.store(mapOf("locked" to 1 - look["locked"]))
             "smaller", "larger" -> prefs.store(mapOf("size" to (look["size"] + if (cmd == "larger") 2 else -2).coerceIn(12, 40)))
             "less", "more" -> prefs.store(mapOf("opacity" to (look["opacity"] + if (cmd == "more") 10 else -10).coerceIn(10, 100)))
@@ -384,7 +384,7 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
                     cmd == "cycle" -> (look.state + 1) % 3
                     cmd == "collapse" || look.expanded -> 0
                     else -> 2
-                })) else prefs.store(mapOf("style" to if (look.small) GLASS else PILL))
+                })) else prefs.store(mapOf("style" to if (look.style == MINI) GLASS else MINI))
             }
             else -> transport(cmd)
         }
@@ -440,13 +440,14 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
             panel.configure(look, title, artist, playing)
             if (Build.VERSION.SDK_INT >= 31 && dialog != null) blurChanged.accept(wm.isCrossWindowBlurEnabled)
         }
-        if (attached) art.show(image?.takeIf { visible && ((look["profile"] != 0 && look.on("art")) || look.on("albumTint")) }, look["profile"] == 0)
+        if (attached) art.show(image?.takeIf { visible && ((look["profile"] != 0 && look.on("art")) || look.album) }, look["profile"] == 0)
         val frame = floatingFrame(lines, position, loading, index, wordTiming)
         if (line != frame.current) {
             line = frame.current
             root.scrollTo(0, 0)
         }
         panel.showFrame(frame)
+        if (attached && look.showProgress) panel.progress.sync()
         panel.secondaryText(language.text(trackId, lines,
             if (look.small || root.visibility != android.view.View.VISIBLE) 0 else look["language"], index))
         if (!attached) {
@@ -454,7 +455,8 @@ internal class FloatingLyricsWindow(private val context: Context, private val re
                 layout()
                 attach()
                 attached = true
-                art.show(image?.takeIf { visible && ((look["profile"] != 0 && look.on("art")) || look.on("albumTint")) }, look["profile"] == 0)
+                panel.progress.sync()
+                art.show(image?.takeIf { visible && ((look["profile"] != 0 && look.on("art")) || look.album) }, look["profile"] == 0)
             } catch (_: RuntimeException) {
                 FloatingLyrics.enabled.value = false
             }

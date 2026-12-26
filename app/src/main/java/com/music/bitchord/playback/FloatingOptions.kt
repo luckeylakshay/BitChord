@@ -10,6 +10,7 @@ internal const val SUBTITLE = 2
 internal const val MINI = 3
 internal const val PILL = 4
 internal const val KARAOKE = 5
+internal const val FOCUS = 7
 internal const val CLEAR = 6
 
 internal data class Option(
@@ -21,11 +22,17 @@ private fun pick(key: String, label: String, initial: Int, vararg choices: Strin
 
 internal val sections = linkedMapOf(
     "Appearance" to listOf(
-        pick("style", "Style", 0, "Apple Music Glass", "Dynamic Island", "Glass Subtitle", "Apple Mini Player", "Minimal Pill", "Karaoke", "Transparent Text"),
-        pick("theme", "Theme", 1, "Automatic", "Dark", "Light"),
+        pick("style", "Style", 0, "Apple Music Glass", "Ambient Island", "Glass Subtitle", "Expanded Player", "Minimal Pill", "Karaoke", "Transparent Text", "Focus"),
+        pick("theme", "Theme", 1, "Automatic", "Dark", "Light", "Follow BitChord"),
+        pick("surface", "Material", 0, "Midnight", "Album Glass", "Pearl", "AMOLED Black", "Transparent"),
         Option("info", "Song and artist", 0), Option("art", "Album cover", 0),
-        Option("albumTint", "Use album tint", 0), Option("transport", "Playback controls", 0),
+        Option("albumTint", "Match album palette", 1),
         Option("indicator", "Playback indicator", 1), Option("compactText", "Lyrics in compact island", 1),
+    ),
+    "Playback controls" to listOf(
+        pick("progress", "Interactive progress", 1, "Off", "Expanded only", "All except compact"),
+        Option("transport", "Show controls on other cards", 0),
+        Option("buttons", "Expanded player controls", 1),
     ),
     "Typography" to listOf(
         pick("language", "Second line via BitChord’s Google provider (sends lyrics)", 0, "Off", "Romanized", "Translated"),
@@ -139,9 +146,12 @@ internal data class Look(val values: Map<String, Int>, val landscape: Boolean = 
         expanded -> "expanded"
         else -> "width"
     }
+    val playerForm get() = style == MINI || expanded
+    val showProgress get() = !small && (get("progress") == 2 || (playerForm && get("progress") == 1))
+    val album get() = get("surface") == 1 || (get("surface") == 0 && on("albumTint"))
     val animated get() = get("profile") != 0 && !on("reduced") && get("motion") != 0
     fun blur(available: Boolean) = if (available && get("profile") == 2 &&
-        get("glass") == 1 && style != CLEAR) get("blur") else 0
+        get("glass") == 1 && style != CLEAR && get("surface") < 3) get("blur") else 0
     fun lockAllowed(playing: Boolean) = on("lockLyrics") && !on("privacy") && (playing || on("lockPause"))
 }
 

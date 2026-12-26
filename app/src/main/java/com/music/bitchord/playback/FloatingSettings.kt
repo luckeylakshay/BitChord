@@ -42,7 +42,8 @@ class FloatingSettings : ComponentActivity() {
         }
         var tab by rememberSaveable { mutableStateOf("Appearance") }
         var land by rememberSaveable { mutableStateOf(false) }
-        var long by rememberSaveable { mutableStateOf(false) }
+        var sampleMode by rememberSaveable { mutableIntStateOf(0) }
+        val long = sampleMode == 1
         val look = Look(values, land)
         val sample = remember {
             val bitmap = android.graphics.Bitmap.createBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
@@ -62,11 +63,11 @@ class FloatingSettings : ComponentActivity() {
         val options = pages[tab].orEmpty()
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Floating lyrics", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text("Floating Studio", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = { finish() }) { Text("Done") }
             }
             val shortScreen = LocalConfiguration.current.screenHeightDp < 520
-            BoxWithConstraints(Modifier.fillMaxWidth().height(if (shortScreen) 96.dp else 204.dp)
+            BoxWithConstraints(Modifier.fillMaxWidth().height(if (shortScreen) 96.dp else (LocalConfiguration.current.screenHeightDp * .40f).dp)
                 .clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(
                     listOf(Color(0xff624889), Color(0xffdd8193), Color(0xff213653))))) {
                 val area = place(look, maxWidth.value.toInt(), maxHeight.value.toInt(), 120, maxWidth.value.toInt()/2)
@@ -82,13 +83,13 @@ class FloatingSettings : ComponentActivity() {
                         panel.configure(look, "Afterglow", "Night Ferry", true)
                         panel.secondaryText(if (look["language"] == 2 && !look.small && !long) "Seguimos el agua a casa" else "")
                         panel.showFrame(FloatingFrame("Streetlights ripple in the rain",
-                            if (long) "A little lantern in the window paints a silver ribbon all the way across the river" else "We follow the water home",
+                            if (long) "A little lantern in the window paints a silver ribbon all the way across the river" else if (sampleMode == 2) "पानी की लहरें • 月の光 • مرحبا" else "We follow the water home",
                             "Through the quiet city"))
                     })
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState())) {
-                TextButton(onClick = { long = !long }) { Text(if (long) "Short sample" else "Long sample") }
+                TextButton(onClick = { sampleMode = (sampleMode + 1) % 3 }) { Text(listOf("Long sample", "Languages", "Short sample")[sampleMode]) }
                 if (look.style == ISLAND) TextButton(onClick = { save(mapOf("state" to (look.state + 1) % 3)) }) {
                     Text(listOf("Compact", "Lyrics", "Expanded")[look.state])
                 }

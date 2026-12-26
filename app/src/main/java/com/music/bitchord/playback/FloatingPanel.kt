@@ -39,6 +39,7 @@ internal class FloatingPanel(
     private val quick = LinearLayout(context)
     private val extra = LinearLayout(context)
     private val toolbar = LinearLayout(context)
+    val progress = FlowProgress(context)
     private val transport = LinearLayout(context)
     private var last: FloatingFrame? = null
     private var ink = Color.WHITE
@@ -92,6 +93,8 @@ internal class FloatingPanel(
         control(transport, "◀", "Previous song", "prev")
         control(transport, "Ⅱ", "Play or pause", "play")
         control(transport, "▶", "Next song", "next")
+        addView(progress)
+        control(transport, "⌄", "Collapse", "toggle")
         addView(transport)
         setOnTouchListener { _, e -> gestures.onTouchEvent(e); true }
     }
@@ -115,24 +118,37 @@ internal class FloatingPanel(
     fun configure(style: Look, title: String, artist: String, playing: Boolean) {
         look = style
         val night = resources.configuration.uiMode and 48 == 32
-        val dark = style["theme"] == 1 || (style["theme"] == 0 && night)
+        val dark = when (style["surface"]) {
+            2 -> false
+            3 -> true
+            else -> when (style["theme"]) {
+                1 -> true
+                2 -> false
+                3 -> when (com.music.bitchord.data.settings.AppSettings.themeMode.value.name) {
+                    "DARK" -> true
+                    "LIGHT" -> false
+                    else -> night
+                }
+                else -> night
+            }
+        }
         fun color(key: String, fallback: Int) = if (style[key] == 0) fallback else style[key] or Color.BLACK
         ink = color("activeColor", if (dark) Color.WHITE else 0xff191626.toInt())
-        val clear = style.style == CLEAR
+        val clear = style.style == CLEAR || style["surface"] == 4
         val mini = style.style == MINI
         val island = style.style == ISLAND
-        val card = style.style == GLASS || style.expanded || style.style == KARAOKE
+        val card = style.style == GLASS || look.style == MINI || style.expanded || style.style == KARAOKE
         val radius = if (style.small) 32 else style.dim("radius")
         val pad = dp(maxOf(style["padding"], (radius * .31f).roundToInt() + 2))
         val vertical = maxOf(dp((radius * .31f).roundToInt() + 2), if (style.small) pad / 2 else pad)
         setPadding(pad, vertical, pad, vertical)
-        val solid = style["glass"] == 2
+        val solid = style["glass"] == 2 || style["surface"] == 3
         val base = color("tintColor", when {
             !dark -> 0xfff4eff8.toInt()
-            island -> Color.BLACK
+            style["surface"] == 3 || island -> Color.BLACK
             else -> 0xff211e2d.toInt()
         })
-        val palette = (if (dark) cover?.dark else cover?.light)?.takeIf { style.on("albumTint") }
+        val palette = (if (dark) cover?.dark else cover?.light)?.takeIf { style.album }
         val toned = color("tintColor", palette?.background?.toArgb() ?: base)
         val white = androidx.core.graphics.ColorUtils.calculateLuminance(toned) < .18
         val foreground = if (white) Color.WHITE else Color.BLACK
@@ -187,11 +203,13 @@ internal class FloatingPanel(
         next.visibility = if (!style.small && !clear && !mini && style.on("after")) VISIBLE else GONE
         val titleOnly = island && style.small && !style.on("compactText")
         current.visibility = if (titleOnly) GONE else VISIBLE
-        caption.visibility = if (titleOnly || mini || (style.on("info") && !style.small)) VISIBLE else GONE
-        coverView.visibility = if (cover != null && style.on("art") && style["profile"] != 0) VISIBLE else GONE
+        caption.visibility = if (style.style != FOCUS && (titleOnly || mini || (style.on("info") && !style.small))) VISIBLE else GONE
+        coverView.visibility = if (style.style != FOCUS && cover?.bitmap != null && style.on("art") && style["profile"] != 0) VISIBLE else GONE
         head.visibility = if (coverView.visibility == VISIBLE || caption.visibility == VISIBLE) VISIBLE else GONE
+        caption.maxLines = if (style.playerForm) 2 else 1
         caption.text = (if (style.on("indicator") && playing) "♫  " else "") + listOf(title, artist).filter { it.isNotBlank() }.joinToString("  ·  ")
-        transport.visibility = if (style.on("transport") && !style.small) VISIBLE else GONE
+        progress.style(style, accent)
+        transport.visibility = if ((if (style.playerForm) style.on("buttons") else style.on("transport")) && !style.small && style.style != FOCUS) VISIBLE else GONE
         (transport.getChildAt(1) as TextView).text = if (playing) "Ⅱ" else "▷"
         for (row in listOf(transport, toolbar, quick, extra)) for (i in 0 until row.childCount) {
             (row.getChildAt(i) as TextView).setTextColor(ink)
@@ -231,9 +249,9 @@ internal class FloatingPanel(
             (if (head.visibility == VISIBLE) head.measuredHeight else 0) +
             (if (secondary.visibility == VISIBLE) secondary.measuredHeight else 0)
         val room = reserved + 2 * current.lineHeight <= maxPanelHeight
-        val card = look.style == GLASS || look.expanded || look.style == KARAOKE
+        val card = look.style == GLASS || look.style == MINI || look.expanded || look.style == KARAOKE
         val before = if (room && card && look.on("before")) VISIBLE else GONE
-        val after = if (room && !look.small && look.style != CLEAR && look.style != MINI && look.on("after")) VISIBLE else GONE
+        val after = if (room && !look.small && look.style != CLEAR && look.on("after")) VISIBLE else GONE
         if (previous.visibility != before || next.visibility != after) {
             previous.visibility = before
             next.visibility = after
@@ -308,9 +326,11 @@ internal class FloatingPanel(
             }
             override fun onScaleEnd(detector: android.view.ScaleGestureDetector) = scaleWindow(1f, true)
         }).apply { isQuickScaleEnabled = false }
+    private var progressHit = false
     private var multi = false
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            progressHit = progress.visibility == VISIBLE && event.y >= progress.top && event.y <= progress.bottom
             multi = false
             xTouch = event.rawX
             yTouch = event.rawY
@@ -326,7 +346,7 @@ internal class FloatingPanel(
             cancel.recycle()
         }
         if (look.on("pinch")) scale.onTouchEvent(event)
-        if (!multi && !look.on("locked")) {
+        if (!progressHit && !multi && !look.on("locked")) {
             val dx = event.rawX - xTouch
             val dy = event.rawY - yTouch
             if (event.actionMasked == MotionEvent.ACTION_MOVE &&

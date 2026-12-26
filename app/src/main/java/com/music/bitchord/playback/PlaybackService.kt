@@ -1759,7 +1759,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        floatingLyrics = FloatingLyricsWindow(this, ::refreshFloating) { command ->
+        floatingLyrics = FloatingLyricsWindow(this, ::refreshFloating, { mediaSession?.player }) { command ->
             mediaSession?.player?.let { p ->
                 when (command) {
                     "play" -> if (p.isPlaying) p.pause() else p.play()
